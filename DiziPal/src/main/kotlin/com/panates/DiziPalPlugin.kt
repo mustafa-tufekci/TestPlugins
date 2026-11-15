@@ -14,5 +14,6 @@ class DiziPalPlugin: Plugin() {
         registerExtractorAPI(DpJwKaynak())
         registerExtractorAPI(DpStreamCore())
         registerExtractorAPI(DpVideoPlays())
+        registerExtractorAPI(DpNpPlayer())
     }
 }

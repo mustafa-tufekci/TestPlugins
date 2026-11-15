@@ -272,6 +272,17 @@ class DiziPal : MainAPI() {
 
             val iframe = runCatching { app.get(playerUrl, referer = "$mainUrl/").text }.getOrNull()
                 ?: return@forEach
+
+            // New "np" player (sn./four.dplayerXX.site): encrypted-ish gate + HLS masters.
+            if (iframe.contains("NP_CONFIG")) {
+                runCatching {
+                    DpNpPlayer().getUrl(playerUrl, "$mainUrl/", subtitleCallback) { link ->
+                        callback(renameLink(link, label))
+                    }
+                }.onSuccess { found = true }
+                return@forEach
+            }
+
             val token = Regex("openPlayer\\('([^']+)'").find(iframe)?.groupValues?.get(1)
 
             // Unknown player layout: try our own ContentX/NP_CONFIG decoder first; if it
