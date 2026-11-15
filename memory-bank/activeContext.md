@@ -1,5 +1,28 @@
 # Active Context — TestPlugins
 
+## 2026-11-15 — DiziPal v44: yeni "np" oynatıcı (no links found fix)
+
+DiziPal bölümlerinde "No Links Found" hatasının nedeni: oynatıcı artık `four.pichive` /
+`contentx` ailesi değil, **`sn.dplayer82.site` / `four.dplayer82.site`** üzerindeki "np" player.
+
+Zincir (canlı doğrulandı, 3 farklı bölümde):
+1. Bölüm sayfası → `"enc":{ciphertext,iv,salt},"k":…` → AES-CBC + PBKDF2-SHA512(999) →
+   `//sn.dplayer82.site/iframe.php?v=…`
+2. iframe HTML → `window.NP_CONFIG = {…}` (sources[].master, subtitles[].url, gate{n,b}) ve
+   inline `window.NP_GATE` fonksiyonu.
+3. Gate: `sha256(<template>)[6] & 4095 == 0` sağlayan sayaç bulunur; template host'a göre değişir
+   (`nonce|c|gate.n` base36 / `c gate.n . counter` decimal). Bu yüzden sabit kodlanmıyor,
+   `NP_GATE` gövdesinden (fromCharCode sabiti, toString radix, concat şablonu) parse ediliyor.
+4. `master + "&p=" + nonce` → #EXTM3U (720p + 1080p). Alt yazılar `nsub.php?v=…&p=nonce`.
+   Referer **şart** (`https://<player-host>/`, yoksa 404).
+5. Segmentler burada 8-bit H.264 Constrained Baseline (1080p) — cihazda sorunsuz oynar.
+
+Kod: yeni `DiziPal/src/main/kotlin/com/panates/DpNpPlayer.kt` (`DpNpPlayer : ExtractorApi`),
+`loadLinks` içinde `iframe.contains("NP_CONFIG")` dalı, plugin'de `registerExtractorAPI(DpNpPlayer())`.
+`fix(dizipal): support new np player (dplayer gate nonce + HLS master) (v44)` — `622a917`.
+
+**State:** HEAD = `622a917` = `fork/master` + 1 (**push onayı bekliyor**).
+
 ## 2026-11-15 — Domain denetimi (32 modül), DiziPal v43 + CizgiMax v4
 
 Tüm `mainUrl` sabitleri (84 adet) Chrome UA ile curl'lendi. Sağlayıcı sitelerinin hepsi 200;

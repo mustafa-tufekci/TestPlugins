@@ -136,10 +136,10 @@ Bekleyen:
 - WebteIzle oynatması Cloudflare Turnstile yüzünden kapalı; resmî çözüm yok.
 - DiziBox davranışı yalnızca uygulama içinde (CloudflareInterceptor) doğrulanabilir. — TestPlugins
 
-## Status at last review (2026-11-15, HEAD `534ce24`)
+## Status at last review (2026-11-15, HEAD `622a917`)
 
-- 32 sağlayıcı; DiziPal 43, CizgiMax 4 (dzen/tau-video), Dizilla 35, SelcukFlix 9.
-- HEAD == `fork/master` (pushed, CI `43734774890` success); `builds` verified: 32 modules.
+- 32 sağlayıcı; DiziPal 44 (np player), CizgiMax 4 (dzen/tau-video), Dizilla 35, SelcukFlix 9.
+- HEAD = `fork/master` + 1 (**not pushed**): DiziPal v44.
 
 ## Previous review (2026-10-29, HEAD `dc598d9`, push edildi + CI green)
 

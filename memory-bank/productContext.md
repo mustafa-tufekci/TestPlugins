@@ -41,7 +41,7 @@ ships those fixes.
 | DiziKorea | 1 | 3 | dizikorea3.com + FirePlayer (neowatch port) |
 | Dizilla | 32 | 1 | dizilla.now JSON-LD; v32 actor roles, episode dates, runtime, genres |
 | DiziMom | 1 | 3 | dizidad.com + FirePlayer (neowatch port) |
-| DiziPal | 43 | 1 | dizipal1595.com RSC/PBKDF2; v43 domain rotation (1592→1594→1595); PalPlayer/StreamCore/VideoPlays + data-rm-k |
+| DiziPal | 44 | 1 | dizipal1595.com RSC/PBKDF2; v44 `DpNpPlayer` (dplayer82 np player: NP_CONFIG + NP_GATE nonce → HLS master, referer'lu) |
 | DiziYou | 1 | 3 | diziyou3.com (neowatch port) |
 | FilmMakinesi | 1 | 3 | filmmakinesi.to, Rhino/PACKER JS player |
 | FilmModu | 1 | 3 | filmmodu.news + Pilavyer (neowatch port) |
