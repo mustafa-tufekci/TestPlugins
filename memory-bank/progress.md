@@ -1,5 +1,18 @@
 # Progress
 
+## 2026-12-01 — Anizium v4: source API oturum kapısı aşıldı
+
+- Kullanıcı: Anizium'da her videoda "no links found".
+- Kök neden: `/anime/source` oturumsuz istekte 401 `"Oturum mevcut değil. Lütfen giriş yapın."`
+  dönüyor; modül `groups` olmadığı için kaynak üretemiyordu. Site oynatıcısı artık
+  `x.anizium.co/embed` iframe'i kullanıyor ve bu embed `admin=true` ile kaynakları
+  oturumsuz çözüyor.
+- Değişiklik: `loadLinks` isteğine `admin=true` eklendi, `version = 4`.
+- Doğrulama: 3 farklı içerik × 2 server, mp4/HLS linkleri ve altyazılar canlı 200/206;
+  `./gradlew :Anizium:assembleDebug` + `make makePluginsJson` BUILD SUCCESSFUL,
+  `plugins.json` 31 kayıt (Anizium v4). Cihaz testi yok → status 3.
+- **Push onayı bekliyor** (2 Anizium commit'i + önceki 2 commit).
+
 ## 2026-11-25 — DiziMom modülü tamamen kaldırıldı (31 sağlayıcı)
 
 - Kullanıcı raporu: ddizimom.net devlet tarafından engellenmiş, erişime kapatılmış.

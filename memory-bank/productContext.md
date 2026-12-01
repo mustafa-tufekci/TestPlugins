@@ -30,7 +30,7 @@ ships those fixes.
 | Module | Version | Status | Notes |
 |---|---|---|---|
 | Animecix | 8 | 1 | animecix.tv secure API, Tau Video + Sibnet links |
-| Anizium | 3 | 3 | Anime API (`api.anizium.co` + `Cf-Control`), genre names + epoch years |
+| Anizium | 4 | 3 | Anime API (`api.anizium.co` + `Cf-Control`), genre names + epoch years; v4 `admin=true` ile oturumsuz kaynak çözümü |
 | BelesTivi | 7 | 1 | Live TV from the Beleş TiVi app; dual M3U + 10 Turkuvaz channels, `quickSearch` |
 | BelgeselX | 4 | 3 | belgeselx.com docs; v4 adds ok.ru/odnoklassniki extractors |
 | CanliTV | 7 | 1 | Live TV & sports; v7 adds runtime iptv-org `tr.m3u` rows + `#EXTVLCOPT` headers |

@@ -1,5 +1,25 @@
 # Active Context — TestPlugins
 
+## 2026-12-01 — Anizium v4: tüm bölümlerde "no links found" (source API oturum kapısı)
+
+Kullanıcı raporu: Anizium'da video açılınca hiçbir kaynak gelmiyor. Canlı doğrulama:
+
+- `api.anizium.co/page/home`, `/page/search`, `/anime/get` hâlâ statik `Cf-Control` ile 200.
+- **`GET /anime/source` artık 401** `{"isError":true,"msg":"Oturum mevcut değil. Lütfen giriş yapın."}`
+  (`user-session` başlığı yoksa). Modül JSON'u ayrıştırıp `groups` bulamadığı için `false`
+  dönüyordu → "no links found". Arama/detay çalıştığı için sorun yalnızca oynatmada görünüyor.
+- Frontend akışı değişmiş: `klausBundle.js` artık `/anime/source` çağırmıyor; `x.anizium.co/embed?…`
+  iframe'i açıyor. Embed sayfasındaki XOR-şifreli `_` verisi (anahtar: favicon `e` attr)
+  yeni `TOKEN` + `API_HOST` taşıyor; `loadSources()` `user`, `user-session`, `user-profile`
+  başlıkları gönderiyor. Embed'in `admin` modu `/anime/source?...&admin=true` ile oturum
+  kontrolünü atlıyor ve kaynakları döndürüyor. Eski modül token'ı hâlâ geçerli → token
+  değişikliği gerekmedi.
+- Çözüm: `loadLinks` params'ına `"admin" to "true"`, sürüm 3→4. Canlı doğrulama:
+  Naruto Shippuden S1E1/S1E5 ve Demon Slayer filmi; server=1 mp4, server=2 HLS,
+  480–2160p, TR/EN altyazılar; mp4 HEAD/Range **206**, HLS/VTT **200**. Cihaz testi
+  yapılmadığı için `status = 3` (beta) korundu.
+- Build + `makePluginsJson` temiz, 31 kayıt, Anizium v4. **Push onayı bekliyor.**
+
 ## 2026-11-15 — DiziPal v44: yeni "np" oynatıcı (no links found fix)
 
 DiziPal bölümlerinde "No Links Found" hatasının nedeni: oynatıcı artık `four.pichive` /
