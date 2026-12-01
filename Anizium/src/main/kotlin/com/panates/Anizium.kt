@@ -235,7 +235,13 @@ class Anizium : MainAPI() {
                             "plan" to "standart",
                             "season" to season,
                             "episode" to episode,
-                            "server" to "$server"
+                            "server" to "$server",
+                            // The site now gates /anime/source behind a logged-in
+                            // session ("Oturum mevcut değil" / HTTP 401). Its own
+                            // embed player passes this flag to resolve sources
+                            // without a user session; without it every episode
+                            // returns an empty response => "no links found".
+                            "admin" to "true"
                         ),
                         headers = apiHeaders
                     ).text
