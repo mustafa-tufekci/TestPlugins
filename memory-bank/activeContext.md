@@ -1,5 +1,23 @@
 # Active Context — TestPlugins
 
+## 2026-12-02 — Toplu kaynak onarımı (10 modül: 8 kırık + RecTV/FilmModu)
+
+Kullanıcı raporu üzerine 31 modülün tamamı canlı denetlendi (kod + domain + oynatma zinciri).
+"kırık 8 + RecTV/FilmModu" topluca onarıldı ve derlendi. Onarımlar:
+
+- **Dizilla v37**: `ContentXExtractor`'a NP_GATE PoW eklendi (`&p=<nonce>`; word indeksi/`&mask|>>>shift` dinamik). Dizilla'da kartlar a.tc/a.sr; detay + seasonUrls fallback. Domain adayları `la,tv,org,co,net`.
+- **DiziPal v47**: domain adayları 1599/1598 öne alındı (canlı 1599→1600 zinciri); `DpNpPlayer` gate word indeksi sabit `[6]` yerine regex'ten; `>>>` biçimi desteği.
+- **HDFilmCehennemi2 v14**: vidload stream'i için `Referer` CDN hostu yerine `iframeUrl` kökü (`https://<player-host>/`) yapıldı — CDN 403'ü 200'e döndü (canlı doğrulandı).
+- **JetFilmizle v5**: domain `jetfilmizle.eu`; yeni `videopark.top/vip` + Cloudflare Worker (`dplayer.erikkalinina1994.workers.dev/api/stream`) oynatıcı desteği (hlsSource.file → m3u8 200).
+- **KoreanTurk v2**: tema `a.card` (ep-box/series-box yok); oynatıcı `[data-src]` JSON → `player.hintdizi.com/player/player.html?video=...m3u8` (m3u8 200).
+- **SelcukFlix v14**: Next.js App Router/Turbopack yeniden yazımı — `/api/bg/*` ve `__NEXT_DATA__` yok; SSR kart + `/arama-yap?s=` + RSC `mj*`/`player.enc/k` PBKDF2-AES + SlcContentX NP_GATE PoW.
+- **SuperFilmGeldi v4**: domain `superfilmizle2.icu` (kart href'leri startsWith(mainUrl) eliyordu); Pilavyer 200.
+- **TurkAnime v4**: `TkaStreamCore` → `window.PLAYER_BOOT {src, tracksData, tokenParams}` (eski `const src` kalkmış); play.m3u8 200.
+- **RecTV v5**: `status 0→1` — HMAC imzalı GET `a.psrectv80.xyz` 200, film HLS (prectv63.lol) 200.
+- **FilmModu v4**: domain `filmmodu.cafe` (news→cafe); `data-pv` `<template data-tbx-defer>` içinde olsa da `[data-pv]` + core.js tespiti aynı.
+
+Doğrulamalar: Dizilla four.pichive gate (nonce=c6, master 200), HDF2 vidload referer 200, JetFilmizle videopark hls 200, KoreanTurk hintdizi m3u8 200, SFG pilavyer 200, RecTV HLS 200. FilmMakinesi/HDFilmCehennemi ana domain'i bu makineden Cloudflare challenge (cihazda doğrulanmalı). **Build + makePluginsJson temiz, 31 kayıt. Push onayı bekliyor.**
+
 ## 2026-12-01 — Anizium v4: tüm bölümlerde "no links found" (source API oturum kapısı)
 
 Kullanıcı raporu: Anizium'da video açılınca hiçbir kaynak gelmiyor. Canlı doğrulama:

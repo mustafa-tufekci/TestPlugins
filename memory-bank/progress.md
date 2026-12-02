@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-02 — Toplu denetim + 10 modül onarımı
+
+- 31 modülün tamamı kod + domain + oynatma zinciri canlı denetlendi (film/dizi gerçek ID ile).
+- Onarılan (hepsi derlendi, artifact'lar üretildi): Dizilla v37, DiziPal v47, HDFilmCehennemi2 v14,
+  JetFilmizle v5, KoreanTurk v2, SelcukFlix v14, SuperFilmGeldi v4, TurkAnime v4, RecTV v5,
+  FilmModu v4.
+- Detaylar aktif context'e yazıldı. Build + `makePluginsJson` temiz (31 kayıt).
+- **Push onayı bekliyor** (bu tur + Anizium v4 + DiziPal önceki batch).
+
 ## 2026-12-01 — Anizium v4: source API oturum kapısı aşıldı
 
 - Kullanıcı: Anizium'da her videoda "no links found".
