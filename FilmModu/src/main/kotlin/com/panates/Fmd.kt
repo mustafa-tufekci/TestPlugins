@@ -8,7 +8,7 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class Fmd : MainAPI() {
-    override var mainUrl              = "https://filmmodu.news"
+    override var mainUrl              = "https://filmmodu.cafe"
     override var name                 = "FilmModu"
     override val hasMainPage          = true
     override var lang                 = "tr"
@@ -161,6 +161,7 @@ class Fmd : MainAPI() {
         var bulundu  = false
 
         // ? Pilavyer oynatıcısı: <div data-pv="..."> + .../assets/js/core.js
+        // (2026-12: data-pv <template data-tbx-defer> içine taşındı; hâlâ aynı core.js)
         val oynaticiBase = document.select("script[src]").map { it.attr("src") }
             .firstOrNull { it.contains("/assets/js/core.js") || it.contains("/e/c.js") }
             ?.replace(Regex("""/(?:e/c|assets/js/core)\.js.*$"""), "")

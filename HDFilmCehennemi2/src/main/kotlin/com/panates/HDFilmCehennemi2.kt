@@ -353,7 +353,9 @@ class HDFilmCehennemi2 : MainAPI() {
                 url = stream,
                 type = ExtractorLinkType.M3U8
             ) {
-                this.referer = "https://${URI(stream).host}/"
+                // CDN bu alan adı üzerinden Referer ister (tıpkı player sayfası gibi).
+                // "Referer" olarak iframe kökü (vidload.top) verilmezse 403 döner.
+                this.referer = "https://${URI(iframeUrl).host}/"
                 this.quality = Qualities.Unknown.value
             }
         )

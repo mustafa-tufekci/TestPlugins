@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
+import java.net.URLEncoder
 
 /**
  * jetfilmizle.io kapandı; site jetfilmizle.app adresinde Bootstrap tabanlı yeni bir tema ile devam ediyor.
@@ -16,7 +17,7 @@ import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
  *   m3u8 isteği playerx kökenli Referer ister.
  */
 class Jtf : MainAPI() {
-    override var mainUrl              = "https://jetfilmizle.app"
+    override var mainUrl              = "https://jetfilmizle.eu"
     override var name                 = "JetFilmizle"
     override val hasMainPage          = true
     override var lang                 = "tr"
@@ -231,6 +232,8 @@ class Jtf : MainAPI() {
 
             if (iframe.contains("playerx.")) {
                 if (playerX(iframe, etiket, subtitleCallback, callback)) bulundu = true
+            } else if (iframe.contains("videopark.")) {
+                if (videoPark(iframe, etiket, data, subtitleCallback, callback)) bulundu = true
             } else {
                 bulundu = true
                 runCatching { loadExtractor(iframe, data, subtitleCallback, callback) }
@@ -238,6 +241,79 @@ class Jtf : MainAPI() {
         }
 
         return bulundu
+    }
+
+    /** videopark.top/vip/?id=.. JWPlayer sayfası: verileri kendi Cloudflare Worker API'sinden alır. */
+    private suspend fun videoPark(
+        url: String,
+        etiket: String,
+        pageReferer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val kok = Regex("""^(https?://[^/]+)""").find(url)?.groupValues?.get(1) ?: return false
+            val sayfa = app.get(url, headers = tarayici, referer = "${mainUrl}/").text
+
+            val worker = Regex("""const\s+WORKER_URL\s*=\s*['"]([^'"]+)['"]""").find(sayfa)?.groupValues?.get(1)
+                ?: return false
+            val pubId = Regex("""const\s+PUB_ID\s*=\s*['"]([^'"]+)['"]""").find(sayfa)?.groupValues?.get(1)
+            val videoId = Regex("""const\s+VIDEO_ID\s*=\s*['"]([^'"]+)['"]""").find(sayfa)?.groupValues?.get(1)
+            val publisherId = Regex("""const\s+PUBLISHER_ID\s*=\s*['"]([^'"]+)['"]""").find(sayfa)?.groupValues?.get(1)
+
+            var api = "$worker/api/video?id=${videoId.orEmpty()}"
+            if (!pubId.isNullOrBlank()) {
+                api = "$worker/api/stream?pubId=${URLEncoder.encode(pubId, "UTF-8")}&title=${URLEncoder.encode(etiket, "UTF-8")}"
+                if (!publisherId.isNullOrBlank()) api += "&publisherId=${URLEncoder.encode(publisherId, "UTF-8")}"
+            }
+
+            val veri = runCatching {
+                JSONObject(app.get(api, headers = tarayici + mapOf("Referer" to "$kok/", "Origin" to kok)).text)
+            }.getOrNull() ?: return false
+
+            val hls = veri.optJSONObject("hlsSource")?.optString("file")?.takeIf { it.isNotBlank() }
+            val mp4s = veri.optJSONArray("mp4Sources") ?: org.json.JSONArray()
+            val akisler = (if (hls != null) listOf(hls) else emptyList()) +
+                (0 until mp4s.length()).mapNotNull { mp4s.optJSONObject(it)?.optString("file")?.takeIf { f -> f.isNotBlank() } }
+
+            var bulundu = false
+            for (akis in akisler.distinct()) {
+                callback.invoke(
+                    newExtractorLink(
+                        source = this.name,
+                        name   = "${this.name} ($etiket)",
+                        url    = akis,
+                        type   = if (akis.contains(".mp4")) ExtractorLinkType.VIDEO else ExtractorLinkType.M3U8
+                    ) {
+                        this.referer = "$kok/"
+                        this.quality = Qualities.Unknown.value
+                        this.headers = mapOf("Referer" to "$kok/", "Origin" to kok)
+                    }
+                )
+                bulundu = true
+            }
+
+            // Altyazılar: worker yanıtı "tracks"/"subtitles" taşıyorsa
+            val izler = veri.optJSONArray("tracks") ?: veri.optJSONArray("subtitles")
+            if (izler != null) {
+                for (i in 0 until izler.length()) {
+                    val iz = izler.optJSONObject(i) ?: continue
+                    val dosya = iz.optString("file").ifBlank { iz.optString("url") }
+                    if (dosya.isBlank()) continue
+                    subtitleCallback.invoke(
+                        newSubtitleFile(
+                            iz.optString("label").ifBlank { iz.optString("language").ifBlank { "Altyazı" } },
+                            if (dosya.startsWith("http")) dosya else "$kok/${dosya.removePrefix("/")}"
+                        ) {
+                            this.headers = mapOf("Referer" to "$kok/", "User-Agent" to tarayici["User-Agent"]!!)
+                        }
+                    )
+                }
+            }
+            bulundu
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /** Verilen konumdan başlayan JSON nesnesini süslü parantez eşleştirerek ayıklar. */

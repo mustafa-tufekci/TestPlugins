@@ -42,8 +42,8 @@ class Dizilla : MainAPI() {
      * lists series cards, so a move no longer needs an emergency plugin release.
      */
     private val domainCandidates = listOf(
-        "https://dizilla.la", "https://dizilla.org", "https://dizilla.co",
-        "https://dizilla.tv", "https://dizilla.net",
+        "https://dizilla.la", "https://dizilla.tv", "https://dizilla.org",
+        "https://dizilla.co", "https://dizilla.net",
     )
 
     override var mainUrl = domainCandidates.first()

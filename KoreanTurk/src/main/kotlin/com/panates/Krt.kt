@@ -1,14 +1,21 @@
 package com.panates
 
 import android.util.Log
+import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.extractors.Vidmoly
 
-// Eski koreanturk.com / .net kapandı (Cloudflare 522/523, Ekim 2026). Site koreanturk.tv'de WordPress
-// tabanlı yeni bir temayla devam ediyor: diziler /dizi/<ad>/, bölümler /bolum/<ad>-<n>-bolum/, filmler /<ad>/.
+/**
+ * koreanturk.tv (2026 Kasım sonu tema yenilendi):
+ * - Liste: a.card (poster + başlık + puan), bölüm kartları a[href*=/bolum/]
+ * - Dizi: /dizi/<ad>/, bölüm: /bolum/<ad>-<n>-bolum/, film: /<ad>/ (veya /film/ ile)
+ * - Oynatma: bölüm sayfasındaki [data-src] JSON dizisi:
+ *   [{"u":"https://player.hintdizi.com/player/player.html?video=%2Fstorage%2F...m3u8","t":"embed"}]
+ *   m3u8 doğrudan player.hintdizi.com kökünden; Referer = player.hintdizi.com/ (yoksa 403).
+ */
 class Krt : MainAPI() {
     override var mainUrl              = "https://koreanturk.tv"
     override var name                 = "KoreanTurk"
@@ -57,9 +64,10 @@ class Krt : MainAPI() {
         val sonBolumler = request.data.trimEnd('/') == mainUrl
 
         val home = if (sonBolumler) {
-            document.select("div.ep-box").mapNotNull { it.bolumSonucu() }
+            document.select("a[href*='/bolum/']").mapNotNull { it.bolumSonucu() }
         } else {
-            document.select("div.series-box, div.film-box").mapNotNull { it.toSearchResult() }
+            document.select("a.card[href*='/dizi/'], a.card[href*='/film/'], div.card a[href*='/dizi/'], div.card a[href*='/film/']")
+                .mapNotNull { it.toSearchResult() }
         }.distinctBy { it.url }
 
         val sonraki = document.select("a[href*=/page/${page + 1}/]").isNotEmpty()
@@ -67,12 +75,15 @@ class Krt : MainAPI() {
     }
 
     private fun Element.toSearchResult(): SearchResponse? {
-        val a         = this.selectFirst("div.movie-box > a[href], a[href]") ?: return null
-        val href      = a.attr("abs:href").ifBlank { return null }
-        val title     = this.selectFirst("div.name a, div.name")?.text()?.trim()?.ifBlank { null }
-            ?: this.selectFirst("img")?.attr("alt")?.trim()?.ifBlank { null } ?: return null
-        val posterUrl = fixUrlNull(this.selectFirst("img")?.let { it.attr("data-src").ifBlank { it.attr("src") } })
-        val puan      = this.selectFirst("div.rating")?.text()?.trim()
+        val a = if (this.tagName() == "a") this else this.selectFirst("a[href]") ?: return null
+        val href = a.absUrl("href").ifBlank { return null }
+        if (!href.contains("/dizi/") && !href.contains("/film/")) return null
+
+        val title = a.selectFirst("h2,h3")?.text()?.trim()?.substringBefore(" izle")?.trim()?.ifBlank { null }
+            ?: a.selectFirst("img")?.attr("alt")?.trim()?.replace(Regex("""\s*izle\s*-\s*KoreanTürk"""), "")?.trim()?.ifBlank { null }
+            ?: return null
+        val posterUrl = fixUrlNull(a.selectFirst("img")?.let { it.attr("data-src").ifBlank { it.attr("src") } })
+        val puan = a.selectFirst(".sp-b, .rating")?.text()?.let { Regex("""\d+(?:[.,]\d+)?""").find(it)?.value?.replace(',', '.') }
 
         return if (href.contains("/dizi/")) {
             newTvSeriesSearchResponse(title, href, TvType.AsianDrama) {
@@ -87,20 +98,12 @@ class Krt : MainAPI() {
         }
     }
 
-    // Son bölümler: kart bölüme gider; load() bölüm sayfasından diziye geçer
     private fun Element.bolumSonucu(): SearchResponse? {
-        val a      = this.selectFirst("a[href*=/bolum/]") ?: return null
-        val href   = a.attr("abs:href").ifBlank { return null }
-        val dizi   = this.selectFirst("span.serietitle")?.text()?.trim()?.ifBlank { null } ?: return null
-        val sezon  = this.selectFirst("span.episodetitle")?.text()?.trim()
-        val bolum  = Regex("""-(\d+)-bolum""").find(href)?.groupValues?.get(1)
-        // episodetitle genelde "1. Sezon 6. Bölüm" biçiminde; bölüm numarası yoksa adresten eklenir
-        val ek     = when {
-            sezon.isNullOrBlank()        -> bolum?.let { "$it. Bölüm" } ?: ""
-            sezon.contains("Bölüm")      -> sezon
-            else                         -> listOfNotNull(sezon, bolum?.let { "$it. Bölüm" }).joinToString(" ")
-        }
-
+        val href = this.attr("abs:href").ifBlank { return null }
+        val dizi = this.selectFirst(".serietitle, span.serie-title")?.text()?.trim()?.ifBlank { null }
+            ?: this.attr("title").substringBefore("-").trim().ifBlank { null } ?: return null
+        val bolum = Regex("""-(\d+)-bolum""").find(href)?.groupValues?.get(1)
+        val ek = bolum?.let { "$it. Bölüm" } ?: ""
         return newTvSeriesSearchResponse(if (ek.isBlank()) dizi else "$dizi - $ek", href, TvType.AsianDrama) {
             this.posterUrl = fixUrlNull(this@bolumSonucu.selectFirst("img")?.let { it.attr("data-src").ifBlank { it.attr("src") } })
         }
@@ -108,17 +111,17 @@ class Krt : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val document = app.get("${mainUrl}/", params = mapOf("s" to query), headers = tarayici).document
-
-        return document.select("div.series-box, div.film-box").mapNotNull { it.toSearchResult() }.distinctBy { it.url }
+        return document.select("a.card[href*='/dizi/'], a.card[href*='/film/'], div.card a[href*='/dizi/'], div.card a[href*='/film/']")
+            .mapNotNull { it.toSearchResult() }.distinctBy { it.url }
     }
 
     override suspend fun quickSearch(query: String): List<SearchResponse> = search(query)
 
     private fun Document.ortakBilgi(): Triple<String?, Int?, String?> {
-        val puan   = this.selectFirst(".imdb-count")?.text()?.let { Regex("""\d+(?:[.,]\d+)?""").find(it)?.value?.replace(',', '.') }
+        val puan   = this.selectFirst(".sp-b, .imdb-count")?.text()?.let { Regex("""\d+(?:[.,]\d+)?""").find(it)?.value?.replace(',', '.') }
         val yil    = this.select("a[href*=/yapim/]").map { it.text().trim() }.firstOrNull { it.matches(Regex("""\d{4}""")) }?.toIntOrNull()
         val poster = fixUrlNull(this.selectFirst("meta[property=og:image]")?.attr("content"))
-            ?: fixUrlNull(this.select("div.poster img").firstOrNull { it.parents().none { p -> p.hasClass("ep-box") } }?.attr("src"))
+            ?: fixUrlNull(this.selectFirst("img.attachment-am-poster")?.attr("src"))
         return Triple(puan, yil, poster)
     }
 
@@ -151,10 +154,10 @@ class Krt : MainAPI() {
         }
 
         val tags = document.select("a[href*=/dizi-kategori/]").map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
-        val episodes = document.select("div.ep-box").mapNotNull { kutu ->
-            val href  = kutu.selectFirst("a[href*=/bolum/]")?.attr("abs:href")?.ifBlank { null } ?: return@mapNotNull null
+        val episodes = document.select("div.sp-ep-list a[href*='/bolum/'], a[href*='/bolum/']").mapNotNull { kutu ->
+            val href = kutu.attr("abs:href").ifBlank { return@mapNotNull null }
             val no    = Regex("""-(\d+)-bolum""").find(href)?.groupValues?.get(1)?.toIntOrNull()
-            val sezon = kutu.selectFirst("span.episodetitle")?.text()?.let { Regex("""(\d+)\.\s*Sezon""").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1
+            val sezon = kutu.selectFirst(".sp-se, .episodetitle")?.text()?.let { Regex("""(\d+)\.?\s*Sezon""").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 1
             newEpisode(href) {
                 this.name      = no?.let { "$it. Bölüm" }
                 this.season    = sezon
@@ -175,38 +178,58 @@ class Krt : MainAPI() {
     override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
         Log.d("KRT", "data » $data")
         val document = app.get(data, headers = tarayici).document
-        val iframes  = document.select("iframe").mapNotNull { fixUrlNull(it.attr("src").ifBlank { it.attr("data-src") }) }.distinct()
-        if (iframes.isEmpty()) return false
 
-        for (iframe in iframes) {
-            Log.d("KRT", "iframe » $iframe")
+        // Yeni tema: [data-src] JSON dizisi -> [{"u":"https://player.hintdizi.com/player/player.html?video=%2Fstorage%2F...m3u8","t":"embed"}]
+        val hamlar = mutableSetOf<String>()
+        document.select("[data-src]").forEach { el ->
+            val raw = el.attr("data-src").trim()
+            if (raw.isBlank() || !raw.startsWith("[")) return@forEach
+            try {
+                val dizi = org.json.JSONArray(raw)
+                for (i in 0 until dizi.length()) {
+                    dizi.optJSONObject(i)?.optString("u")?.takeIf { it.isNotBlank() }?.let { hamlar.add(it) }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // Yedek: klasik iframe'ler
+        if (hamlar.isEmpty()) {
+            document.select("iframe").forEach { f ->
+                fixUrlNull(f.attr("src").ifBlank { f.attr("data-src") })?.let { hamlar.add(it) }
+            }
+        }
+        if (hamlar.isEmpty()) return false
+
+        var bulundu = false
+        for (ham in hamlar) {
             runCatching {
-                // Kendi oynatıcıları: player.html?v=..&video=/storage/media/<ad>/<ad>.m3u8 → akış = oynatıcı kökü + video
-                // (m3u8 ve .ts parçaları oynatıcı kökünden Referer ister, yoksa 403)
-                val video = Regex("""[?&]video=([^&]+)""").find(iframe)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") }
-                if (iframe.contains("/player/player.html") && video != null) {
-                    val kok  = Regex("""^(https?://[^/]+)""").find(iframe)?.groupValues?.get(1) ?: return@runCatching
+                // player.hintdizi.com/player/player.html?video=%2Fstorage%2F...m3u8 -> doğrudan m3u8
+                val video = Regex("""[?&]video=([^&]+)""").find(ham)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+                if (ham.contains("/player/player.html") && video != null) {
+                    val kok = Regex("""^(https?://[^/]+)""").find(ham)?.groupValues?.get(1) ?: return@runCatching
                     val akis = if (video.startsWith("http")) video else kok + "/" + video.trimStart('/')
                     callback.invoke(
                         newExtractorLink(
                             source = this.name,
                             name   = this.name,
                             url    = akis,
-                            type   = ExtractorLinkType.M3U8
+                            type   = if (akis.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                         ) {
                             this.referer = "$kok/"
                             this.quality = Qualities.Unknown.value
-                            this.headers = mapOf("Origin" to kok)
+                            this.headers = mapOf("Origin" to kok, "Referer" to "$kok/")
                         }
                     )
-                } else if (iframe.contains("vidmoly")) {
-                    Vidmoly().getUrl(iframe, "${mainUrl}/", subtitleCallback, callback)
-                } else {
-                    loadExtractor(iframe, "${mainUrl}/", subtitleCallback, callback)
+                    bulundu = true
+                } else if (ham.contains("vidmoly")) {
+                    Vidmoly().getUrl(ham, "${mainUrl}/", subtitleCallback, callback)
+                    bulundu = true
+                } else if (ham.startsWith("http")) {
+                    if (loadExtractor(ham, "${mainUrl}/", subtitleCallback, callback)) bulundu = true
                 }
             }
         }
 
-        return true
+        return bulundu
     }
 }

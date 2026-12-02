@@ -29,6 +29,8 @@ open class ContentX : ExtractorApi() {
         val iSource = app.get(url, referer = extRef).text
 
         // Yeni nesil oynatıcı: her şey tek bir window.NP_CONFIG JSON'unda geliyor.
+        // Kasım 2026'dan beri player'ın dplayer/np.js ailesi bir "gate" iş kanıtı istiyor:
+        // master/altyazı adreslerine &p=<nonce> eklenmezse CDN 404 verir (canlı doğrulandı).
         val playerOrigin = originOf(url)
         val npConfig     = parseNpConfig(iSource)
         if (npConfig != null) {
@@ -37,9 +39,21 @@ open class ContentX : ExtractorApi() {
                 "User-Agent" to userAgent
             )
 
+            val nonce = if (npConfig.path("gate").isMissingNode) null else {
+                val n = npConfig.path("gate").path("n").asText("")
+                val b = npConfig.path("gate").path("b").asInt(12)
+                if (n.isBlank()) null else DzlNpGate.solve(iSource, n, b)
+            }
+
+            fun gateUrl(raw: String): String? {
+                val fixed = fixSubUrl(raw, playerOrigin) ?: return null
+                if (nonce.isNullOrBlank()) return fixed
+                return if (fixed.contains("?")) "$fixed&p=$nonce" else "$fixed?p=$nonce"
+            }
+
             npConfig.path("subtitles").forEach { node ->
                 val raw   = node.path("url").asText("").ifBlank { node.path("file").asText("") }
-                val fixed = fixSubUrl(raw, playerOrigin) ?: return@forEach
+                val fixed = gateUrl(raw) ?: return@forEach
                 val label = node.path("label").asText("").trim()
                     .ifBlank { node.path("lang").asText("").trim() }
                     .ifBlank { "Altyazı" }
@@ -49,7 +63,7 @@ open class ContentX : ExtractorApi() {
             val seen = mutableSetOf<String>()
             npConfig.path("sources").forEach { node ->
                 val raw = node.path("master").asText("").ifBlank { node.path("file").asText("") }
-                val fixed = fixSubUrl(raw, playerOrigin) ?: return@forEach
+                val fixed = gateUrl(raw) ?: return@forEach
                 if (!seen.add(fixed)) return@forEach
                 val label = node.path("title").asText("").trim()
 
@@ -243,5 +257,87 @@ open class ContentX : ExtractorApi() {
                 add(null, it.value.replace("\\/", "/"))
             }
         }
+    }
+}
+
+/**
+ * dplayer/np.js "gate" iş kanıtı (Kasım 2026). NP_CONFIG.gate = {n, b} varsa
+ * master/altyazı adreslerine &p=<çözüm> eklenmeli, yoksa CDN 404 verir.
+ *
+ * Sayfadaki window.NP_GATE fonksiyonu her yüklemede farklı üretilir: önek
+ * (String.fromCharCode), ayraç, birleştirme sırası, sayı tabanı ve denetlenen
+ * SHA-256 sözcüğü/maskesi değişir (sn.* hostları word[6], four.* hostları word[2]).
+ * Fonksiyon metni çözümlenip aynı arama yapılır.
+ */
+object DzlNpGate {
+    private const val LIMIT = 30_000_000
+
+    fun solve(page: String, n: String, b: Int): String? =
+        runCatching { custom(page, n) ?: fallback(n, b) }.getOrNull()
+
+    private fun custom(page: String, n: String): String? {
+        val f = Regex("""NP_GATE\s*=\s*function\s*\(\s*([\w$]+)\s*,\s*([\w$]+)\s*\)\s*\{([\s\S]*?)\}\s*;""")
+            .find(page) ?: return null
+        val (pN, pH, body) = f.destructured
+
+        val consts = mutableMapOf<String, String>()
+        Regex("""var\s+([\w$]+)\s*=\s*String\.fromCharCode\(([\d\s,]+)\)""").findAll(body).forEach { m ->
+            consts[m.groupValues[1]] =
+                m.groupValues[2].split(",").mapNotNull { it.trim().toIntOrNull()?.toChar() }.joinToString("")
+        }
+        Regex("""var\s+([\w$]+)\s*=\s*(["'])([^"']*)\2\s*[;,]""").findAll(body).forEach { m ->
+            consts[m.groupValues[1]] = m.groupValues[3]
+        }
+
+        val loop = Regex("""var\s+([\w$]+)\s*=\s*[\w$]+\.toString\(\s*(\d+)\s*\)""").find(body) ?: return null
+        val counter = loop.groupValues[1]
+        val base = loop.groupValues[2].toInt().takeIf { it in 2..36 } ?: return null
+
+        val call = Regex(Regex.escape(pH) + """\(([^()]*)\)\s*\[\s*(\d+)\s*\]\s*(?:&\s*(\d+)|>>>\s*(\d+))\s*\)?\s*===?\s*0""")
+            .find(body) ?: return null
+        val word = call.groupValues[2].toInt().takeIf { it in 0..7 } ?: return null
+        val mask = call.groupValues[3].toLongOrNull()
+        val shift = call.groupValues[4].toIntOrNull()
+
+        // Birleştirilen parçalar: n parametresi, sayaç (null), sabit değişkenler ve tırnaklı metinler.
+        val parts: List<String?> = call.groupValues[1].split("+").map { p ->
+            when {
+                p == pN              -> n
+                p == counter         -> null
+                consts.containsKey(p) -> consts.getValue(p)
+                Regex("""^(["'])(.*)\1$""").matches(p) -> p.substring(1, p.length - 1)
+                else -> return null
+            }
+        }
+        // Sayaç parçası yoksa PoW girdisi her turda aynı olur; anlamını yitirir.
+        if (parts.none { it == null }) return null
+
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        for (i in 0 until LIMIT) {
+            val s = i.toString(base)
+            val input = parts.joinToString("") { it ?: s }
+            val h = md.digest(input.toByteArray(Charsets.UTF_8))
+            val w = wordAt(h, word)
+            val ok = if (shift != null) (w ushr shift) == 0L
+                     else (w and (mask ?: 4095L)) == 0L
+            if (ok) return s
+        }
+        return null
+    }
+
+    private fun fallback(n: String, b: Int): String? {
+        val shift = 32 - b.coerceIn(1, 31)
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        for (i in 0 until LIMIT) {
+            val h = md.digest("$n:$i".toByteArray(Charsets.UTF_8))
+            if ((wordAt(h, 0) ushr shift) == 0L) return i.toString()
+        }
+        return null
+    }
+
+    private fun wordAt(h: ByteArray, i: Int): Long {
+        val o = i * 4
+        return ((h[o].toLong() and 0xff) shl 24) or ((h[o + 1].toLong() and 0xff) shl 16) or
+            ((h[o + 2].toLong() and 0xff) shl 8) or (h[o + 3].toLong() and 0xff)
     }
 }

@@ -1,4 +1,4 @@
-version = 4
+version = 5
 cloudstream {
     authors     = listOf("Panates", "NeO")
     language    = "tr"
@@ -13,5 +13,5 @@ cloudstream {
     **/
     status  = 3
     tvTypes = listOf("Movie")
-    iconUrl = "https://www.google.com/s2/favicons?domain=jetfilmizle.de&sz=%size%"
+    iconUrl = "https://www.google.com/s2/favicons?domain=jetfilmizle.eu&sz=%size%"
 }

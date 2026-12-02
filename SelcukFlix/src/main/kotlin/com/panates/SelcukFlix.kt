@@ -1,6 +1,6 @@
 package com.panates
 
-import android.util.Base64
+import android.util.Log
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.lagradost.cloudstream3.*
@@ -13,14 +13,19 @@ import com.lagradost.cloudstream3.utils.*
 import okhttp3.Interceptor
 import okhttp3.Response
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 import java.util.Calendar
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-private const val SLC_AES_KEY = "9bYMCNQiWsXIYFWYAu7EkdsSbmGBTyUI"
-private val slcJacksonMapper = ObjectMapper()
-
+/**
+ * selcukflix.app (Aralık 2026 — Next.js App Router / Turbopack yeniden yazımı):
+ *  - Liste/arama: SSR sayfaları (a.tc/a.sr kartları, DiziPal ile aynı tema ailesi)
+ *  - /arama-yap?s=<q> (eski /ara?q= ve /api/bg/ uçları 404 oluyor)
+ *  - Detay: RSC flight payload'ında mj* meta alanları + "player":{enc,k} AES-256-CBC
+ *  - Oynatma: enc/k PBKDF2(999)+AES-CBC çözümü -> iframe -> ContentX/NP_CONFIG + gate
+ */
 class SelcukFlix : MainAPI() {
     override var mainUrl              = "https://selcukflix.app"
     override var name                 = "SelcukFlix"
@@ -31,418 +36,362 @@ class SelcukFlix : MainAPI() {
     override val hasDownloadSupport   = true
     override val supportedTypes       = setOf(TvType.Movie, TvType.TvSeries)
 
-    override var sequentialMainPage            = true
-    override var sequentialMainPageDelay       = 50L
-    override var sequentialMainPageScrollDelay = 50L
-
-    private val cloudflareKiller by lazy { CloudflareKiller() }
-    private val interceptor      by lazy { SlcCloudflareInterceptor(cloudflareKiller) }
-
-    class SlcCloudflareInterceptor(private val cloudflareKiller: CloudflareKiller) : Interceptor {
-        override fun intercept(chain: Interceptor.Chain): Response {
-            val request  = chain.request()
-            val response = chain.proceed(request)
-            val doc      = Jsoup.parse(response.peekBody(10 * 1024).string())
-            if (response.code == 503
-                || doc.html().contains("Just a moment")
-                || doc.html().contains("verifying")
-                || doc.selectFirst("meta[name='cloudflare']") != null
-            ) {
-                return cloudflareKiller.intercept(chain)
-            }
-            return response
-        }
-    }
-
-    // data formatı: "orderType|categoryIdsComma" (categoryIds boş = tüm içerikler).
-    // Site ana sayfasındaki 4 bloğu yansıtır; tür satırları kaldırıldı (29 → 5 istek).
     override val mainPage = mainPageOf(
-        "date_desc|"    to "Yeni Eklenen Filmler",
-        "date_desc|"    to "Yeni Eklenen Diziler",
-        "imdb_desc|"   to "IMDb Top Filmler",
-        "imdb_desc|"   to "IMDb Top Diziler",
-        "comment_desc|" to "Popüler Diziler",
+        "${mainUrl}/" to "Yeni Eklenen Filmler",
+        "${mainUrl}/dizi" to "Yeni Eklenen Diziler",
+        "${mainUrl}/film-izle" to "Filmler",
+        "${mainUrl}/dizi-izle" to "Diziler",
+        "${mainUrl}/kesfet" to "Keşfet",
     )
 
-    private fun decryptAES(encryptedData: String): String? {
-        if (encryptedData.isBlank()) return null
-        return try {
-            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-            val bytes  = SLC_AES_KEY.toByteArray(Charsets.UTF_8)
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(bytes, "AES"), IvParameterSpec(ByteArray(16)))
-            String(cipher.doFinal(Base64.decode(encryptedData, 0)), Charsets.UTF_8)
-        } catch (_: Exception) { null }
-    }
+    private fun Element.cardFromAnchor(): SearchResponse? {
+        val href = attr("href").trim()
+        val isMovie = href.startsWith("/movies/") || href.startsWith("/film/")
+        if (!isMovie && !href.startsWith("/series/") && !href.startsWith("/dizi/")) return null
+        val fullUrl = fixUrl(href)
+        val aria = attr("aria-label")
+        val label = selectFirst("span.tt")?.text()?.trim()
+        val title = label?.takeIf { it.isNotBlank() }
+            ?: aria.substringBefore(",").trim().takeIf { it.isNotBlank() }
+            ?: text().trim().takeIf { it.isNotBlank() }
+            ?: return null
+        val poster = SlcResim.kart(this)
+        val year = Regex("\\b(19|20)\\d{2}\\b").find(aria)?.groupValues?.get(0)?.toIntOrNull()
+            ?: Regex("\\b(19|20)\\d{2}\\b").find(text())?.groupValues?.get(0)?.toIntOrNull()
 
-    private fun decodeSecureData(secureData: String): String? {
-        return if (secureData.startsWith("eyJ")) {
-            try { String(Base64.decode(secureData, 0), Charsets.UTF_8) } catch (_: Exception) { null }
+        return if (isMovie) {
+            newMovieSearchResponse(title, fullUrl, TvType.Movie) {
+                this.posterUrl = poster
+                this.year = year
+            }
         } else {
-            decryptAES(secureData)
+            newTvSeriesSearchResponse(title, fullUrl, TvType.TvSeries) {
+                this.posterUrl = poster
+                this.year = year
+            }
         }
     }
 
-    private fun extractSecureData(html: String): String? {
-        return try {
-            val doc    = Jsoup.parse(html)
-            val script = doc.selectFirst("script#__NEXT_DATA__")?.data() ?: return null
-            val root   = slcJacksonMapper.readTree(script)
-            root?.get("props")?.get("pageProps")?.get("secureData")?.asText()
-        } catch (_: Exception) { null }
-    }
-
-    private fun fixPosterUrl(raw: String?): String? {
-        if (raw.isNullOrBlank() || raw == "null") return null
-        var url = raw
-            .replace("images-macellan-online.cdn.ampproject.org/i/s/", "")
-        url = SlcResim.buyuk(url) ?: return null
-        url = Regex("file\\.[\\w.]+/").replace(url, "file.macellan.online/")
-        url = Regex("images\\.[\\w.]+/").replace(url, "images.macellan.online/")
-        url = url.replace("/f/f/", "/630/910/")
-        return fixUrlNull(url)
+    private fun Element.episodeCard(): SearchResponse? {
+        val href = attr("href").trim()
+        val m = Regex("^/bolum/(.+?)-(\\d+)x(\\d+)$").find(href) ?: return null
+        val slug = m.groupValues[1]
+        val aria = attr("aria-label").trim()
+        val parcalar = aria.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        val seriesName = parcalar.firstOrNull { !it.startsWith("Son:") && !it.contains("Sezon") }
+            ?: slug.replace('-', ' ')
+        val bolumEtiketi = Regex("\\d+\\.\\s*Sezon\\s*\\d+\\.\\s*Bölüm").find(aria)?.value
+            ?: "${m.groupValues[2]}. Sezon ${m.groupValues[3]}. Bölüm"
+        val poster = SlcResim.kart(this)
+        return newTvSeriesSearchResponse("$seriesName - $bolumEtiketi", "$mainUrl/series/$slug", TvType.TvSeries) {
+            this.posterUrl = poster
+        }
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val year = Calendar.getInstance().get(Calendar.YEAR)
-        val endpoint = if (request.name.contains("Dizi")) "findSeries" else "findMovies"
-        val (orderType, categoryIds) = request.data.split("|", limit = 2).let {
-            it[0] to it.getOrElse(1) { "" }
+        if (page > 1) return newHomePageResponse(request.name, emptyList())
+        val doc = app.get(request.data).document
+        val items = LinkedHashMap<String, SearchResponse>()
+        doc.select("a.tc[href], a[href^=/series/], a[href^=/movies/], a[href^=/dizi/], a[href^=/film/]").forEach { card ->
+            card.cardFromAnchor()?.let { items.putIfAbsent(it.url, it) }
         }
-        val url = "$mainUrl/api/bg/$endpoint" +
-            "?releaseYearStart=1900&releaseYearEnd=$year&imdbPointMin=1&imdbPointMax=10" +
-            "&categoryIdsComma=$categoryIds&countryIdsComma=&orderType=$orderType&languageId=-1" +
-            "&currentPage=$page&currentPageCount=12&queryStr=&categorySlugsComma=&countryCodesComma="
-
-        val response = app.post(
-            url = url,
-            headers = mapOf(
-                "User-Agent"       to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
-                "Accept"           to "application/json, text/plain, */*",
-                "Accept-Language"  to "en-US,en;q=0.5",
-                "X-Requested-With" to "XMLHttpRequest",
-                "Sec-Fetch-Site"   to "same-origin",
-                "Sec-Fetch-Mode"   to "cors",
-                "Sec-Fetch-Dest"   to "empty",
-                "Referer"          to "$mainUrl/"
-            ),
-            referer     = "$mainUrl/",
-            interceptor = interceptor
-        ).text
-
-        val encrypted = runCatching { slcJacksonMapper.readTree(response)?.get("response")?.asText() }.getOrNull()
-        val decoded = encrypted?.takeIf { it.isNotBlank() }?.let { decryptAES(it) } ?: return newHomePageResponse(request.name, emptyList())
-        val root = runCatching { slcJacksonMapper.readTree(decoded) }.getOrNull() ?: return newHomePageResponse(request.name, emptyList())
-
-        val items = mutableListOf<SearchResponse>()
-        root.get("result")?.forEach { item: JsonNode ->
-            val title = item.get("original_title")?.asText()?.takeIf { it.isNotBlank() && it != "null" } ?: return@forEach
-            val slug = item.get("used_slug")?.asText()?.takeIf { it.isNotBlank() } ?: return@forEach
-            val href = fixUrlNull(slug) ?: return@forEach
-            val poster = fixPosterUrl(item.get("poster_url")?.asText())
-            val rating = item.get("imdb_point")?.takeIf { !it.isNull }?.asDouble()?.toString()
-
-            if (href.contains("/dizi/")) {
-                items.add(newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
-                    posterUrl = poster
-                    score = rating?.let { runCatching { Score.from10(it) }.getOrNull() }
-                })
-            } else {
-                items.add(newMovieSearchResponse(title, href, TvType.Movie) {
-                    posterUrl = poster
-                    score = rating?.let { runCatching { Score.from10(it) }.getOrNull() }
-                })
-            }
+        doc.select("a.sr[href^=/bolum/], a.ecl[href^=/bolum/], a.mwr[href^=/bolum/]").forEach { card ->
+            card.episodeCard()?.let { items.putIfAbsent(it.url, it) }
         }
-
-        val hasNext = root.get("pagination")?.get("hasMore")?.asBoolean() ?: items.isNotEmpty()
-        return newHomePageResponse(request.name, items.distinctBy { it.url }, hasNext = hasNext)
+        return newHomePageResponse(request.name, items.values.toList())
     }
 
     override suspend fun quickSearch(query: String): List<SearchResponse> = search(query)
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val results = mutableListOf<SearchResponse>()
-
-        try {
-            val searchUrl = "$mainUrl/api/bg/searchcontent?searchterm=$query"
-            val response  = app.post(
-                url         = searchUrl,
-                headers     = mapOf(
-                    "User-Agent"       to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
-                    "Accept"           to "application/json, text/plain, */*",
-                    "Accept-Language"  to "en-US,en;q=0.5",
-                    "X-Requested-With" to "XMLHttpRequest",
-                    "Sec-Fetch-Site"   to "same-origin",
-                    "Sec-Fetch-Mode"   to "cors",
-                    "Sec-Fetch-Dest"   to "empty",
-                    "Referer"          to "$mainUrl/"
-                ),
-                referer     = "$mainUrl/",
-                interceptor = interceptor
-            ).text
-
-            val encryptedData = slcJacksonMapper.readTree(response)?.get("response")?.asText()
-            if (!encryptedData.isNullOrBlank()) {
-                val decoded = decryptAES(encryptedData)
-                if (decoded != null) {
-                    val json: JsonNode = slcJacksonMapper.readTree(decoded)
-                    json.get("result")?.forEach { item: JsonNode ->
-                        val title  = item.get("object_name")?.asText() ?: return@forEach
-                        val slug   = item.get("used_slug")?.asText() ?: return@forEach
-                        val poster = fixPosterUrl(item.get("object_poster_url")?.asText())
-                        val type   = item.get("used_type")?.asText()
-                            ?: item.get("type")?.asText() ?: ""
-                        val href   = fixUrl(slug)
-                        if (!href.contains("/seri-filmler/")) {
-                            if (type == "Movies") {
-                                results.add(newMovieSearchResponse(title, href, TvType.Movie) { posterUrl = poster })
-                            } else {
-                                results.add(newTvSeriesSearchResponse(title, href, TvType.TvSeries) { posterUrl = poster })
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        if (results.isEmpty()) {
-            try {
-                val doc = app.get("$mainUrl/arama?q=$query", interceptor = interceptor).document
-                doc.select("a[href^=/film/], a[href^=/dizi/]").forEach { el ->
-                    val href  = fixUrlNull(el.attr("href")) ?: return@forEach
-                    if (href == "$mainUrl/film-izle" || href == "$mainUrl/dizi-izle") return@forEach
-                    val img   = el.selectFirst("img")
-                    val title = el.selectFirst("h2,h3")?.text()
-                        ?: img?.attr("alt")?.replace(" izle", "")?.trim()
-                        ?: return@forEach
-                    val poster = SlcResim.kart(el)
-                    if (href.contains("/dizi/")) {
-                        results.add(newTvSeriesSearchResponse(title, href.substringBefore("/sezon"), TvType.TvSeries) { posterUrl = poster })
-                    } else {
-                        results.add(newMovieSearchResponse(title, href, TvType.Movie) { posterUrl = poster })
-                    }
-                }
-            } catch (_: Exception) {}
+        val doc = app.get("$mainUrl/arama-yap", params = mapOf("s" to query)).document
+        val out = LinkedHashMap<String, SearchResponse>()
+        doc.select("a.tc[href], a[href^=/series/], a[href^=/movies/], a[href^=/dizi/], a[href^=/film/]").forEach { card ->
+            card.cardFromAnchor()?.let { out.putIfAbsent(it.url, it) }
         }
-
-        return results.distinctBy { it.url }
+        return out.values.toList()
     }
 
-    override suspend fun load(url: String): LoadResponse {
-        val html     = app.get(url, interceptor = interceptor).text
-        val isSeries = url.contains("/dizi/")
+    private fun unescape(html: String): String =
+        html.replace("\\\"", "\"").replace("\\\\/", "/")
 
-        var title       = Jsoup.parse(html).selectFirst("h1")?.text() ?: ""
-        var poster      : String? = null
-        var bgPoster    : String? = null
-        var description : String? = null
-        var year        : Int?    = null
-        var duration    : Int?    = null
-        var rating      : String? = null
-        var trailer     : String? = null
-        var tags        : List<String>? = null
-        var actors      : List<Actor>? = null
-        val episodes    = mutableListOf<Episode>()
+    private fun firstGroup(text: String, pattern: String): String? =
+        Regex(pattern, RegexOption.DOT_MATCHES_ALL).find(text)?.groupValues?.get(1)?.trim()
 
-        val secureDataRaw = extractSecureData(html)
-        if (secureDataRaw != null) {
-            val jsonText = decodeSecureData(secureDataRaw)
-            if (jsonText != null) {
-                try {
-                    val json: JsonNode = slcJacksonMapper.readTree(jsonText)
+    private fun groupBlock(text: String, pattern: String): List<String> {
+        val block = Regex(pattern, RegexOption.DOT_MATCHES_ALL).find(text)?.groupValues?.get(1)
+            ?: return emptyList()
+        return listOf(block)
+    }
 
-                    val item: JsonNode? = json.get("contentItem")
-                    if (item != null) {
-                        val origTitle = item.get("original_title")?.asText()
-                        val cultTitle = item.get("culture_title")?.asText()
-                            ?.takeIf { it.isNotBlank() && it != "null" }
-                        if (!origTitle.isNullOrBlank() && origTitle != "null") {
-                            title = if (cultTitle != null && cultTitle != origTitle && title.isBlank()) {
-                                "$origTitle - $cultTitle"
-                            } else if (title.isBlank()) {
-                                origTitle
-                            } else {
-                                title
-                            }
-                        }
-
-                        val pUrl = item.get("poster_url")?.asText()
-                        if (!pUrl.isNullOrBlank() && pUrl != "null") poster = pUrl
-
-                        val bUrl = item.get("back_url")?.asText()
-                        if (!bUrl.isNullOrBlank() && bUrl != "null") bgPoster = bUrl
-
-                        val desc = item.get("description")?.asText()
-                        if (!desc.isNullOrBlank() && desc != "null") {
-                            description = desc.replace("\\n", "\n").replace("\\r", "").replace("\\", "")
-                        }
-
-                        val yearNode = item.get("release_year")
-                        if (yearNode != null && !yearNode.isNull) year = yearNode.asInt().takeIf { it > 0 }
-
-                        val durNode = item.get("total_minutes")
-                        if (durNode != null && !durNode.isNull) duration = durNode.asInt().takeIf { it > 0 }
-
-                        val ratingNode = item.get("imdb_point")
-                        if (ratingNode != null && !ratingNode.isNull) {
-                            rating = runCatching { ratingNode.asDouble().toString() }.getOrNull()
-                        }
-
-                        val cats = item.get("categories")?.asText()
-                        if (!cats.isNullOrBlank() && cats != "null") {
-                            tags = cats.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                        }
-                    }
-
-                    val relatedNode: JsonNode? = json.get("RelatedResults")
-                    if (relatedNode != null) {
-                        actors = relatedNode.get("getMovieCastsById")
-                            ?.get("result")
-                            ?.mapNotNull { cast ->
-                                val name = cast.get("name")?.asText()
-                                    ?: cast.get("actor_name")?.asText()
-                                    ?: return@mapNotNull null
-                                if (name.isBlank() || name == "null") return@mapNotNull null
-                                val image = cast.get("cast_image")?.asText()
-                                    ?.takeIf { it.isNotBlank() && it != "null" }
-                                    ?.let { fixPosterUrl(it) }
-                                Actor(name, image)
-                            }?.takeIf { it.isNotEmpty() }
-
-                        trailer = relatedNode.get("getContentTrailers")
-                            ?.get("result")
-                            ?.get(0)
-                            ?.get("raw_url")
-                            ?.asText()
-                            ?.takeIf { it.isNotBlank() && it != "null" }
-                    }
-
-                    if (isSeries) {
-                        val seasons: JsonNode? = json.get("RelatedResults")
-                            ?.get("getSerieSeasonAndEpisodes")
-                            ?.get("result")
-                        seasons?.forEach { season: JsonNode ->
-                            val sNum = season.get("season_no")?.asInt() ?: return@forEach
-                            season.get("episodes")?.forEach { ep: JsonNode ->
-                                val eNum   = ep.get("episode_no")?.asInt() ?: return@forEach
-                                val epText = ep.get("episode_text")?.asText()?.takeIf { it.isNotBlank() } ?: "Bölüm $eNum"
-                                val epSlug = ep.get("used_slug")?.asText() ?: return@forEach
-                                val epUrl  = fixUrl(epSlug)
-                                episodes.add(newEpisode(epUrl) {
-                                    this.name    = epText
-                                    this.season  = sNum
-                                    this.episode = eNum
-                                })
-                            }
-                        }
-                    }
-                } catch (_: Exception) {}
+    private fun jsonBlock(s: String, from: Int): String? {
+        var i = from
+        while (i < s.length && s[i] != '{' && s[i] != '[') {
+            if (!s[i].isWhitespace()) return null
+            i++
+        }
+        if (i >= s.length) return null
+        val opener = s[i]
+        val closer = if (opener == '{') '}' else ']'
+        var depth = 0
+        while (i < s.length) {
+            when (val c = s[i]) {
+                '"' -> { i = skipString(s, i + 1); continue }
+                opener -> depth++
+                closer -> {
+                    depth--
+                    if (depth == 0) return s.substring(from, i + 1)
+                }
             }
+            i++
+        }
+        return null
+    }
+
+    private fun skipString(s: String, from: Int): Int {
+        var i = from
+        while (i < s.length) {
+            when (s[i]) {
+                '\\' -> i++
+                '"' -> return i + 1
+            }
+            i++
+        }
+        return i
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.trim()
+        return ByteArray(clean.length / 2) { clean.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    }
+
+    private fun pbkdf2Sha512(password: ByteArray, salt: ByteArray, iterations: Int, dkLen: Int): ByteArray {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA512")
+        mac.init(javax.crypto.spec.SecretKeySpec(password, "HmacSHA512"))
+        val out = ByteArray(dkLen)
+        var offset = 0
+        var blockIndex = 1
+        while (offset < dkLen) {
+            mac.update(salt)
+            mac.update(
+                byteArrayOf(
+                    (blockIndex ushr 24).toByte(),
+                    (blockIndex ushr 16).toByte(),
+                    (blockIndex ushr 8).toByte(),
+                    blockIndex.toByte()
+                )
+            )
+            var u = mac.doFinal()
+            val t = u.copyOf()
+            repeat(iterations - 1) {
+                u = mac.doFinal(u)
+                for (i in t.indices) t[i] = (t[i].toInt() xor u[i].toInt()).toByte()
+            }
+            val len = minOf(t.size, dkLen - offset)
+            System.arraycopy(t, 0, out, offset, len)
+            offset += len
+            blockIndex++
+        }
+        return out
+    }
+
+    /** "player":{ içindeki "enc" {ciphertext,iv,salt} + "k" parolasıyla oynatıcı adresini çözer. */
+    private fun decryptPlayer(raw: String): String? {
+        val playerPos = raw.indexOf("\"player\":{").takeIf { it >= 0 } ?: return null
+        val encPos = raw.indexOf("\"enc\":", playerPos).takeIf { it >= 0 } ?: return null
+        val encObj = jsonBlock(raw, encPos + "\"enc\":".length) ?: return null
+
+        Regex("\"k\":\"([^\"]+)\"").find(raw, encPos)?.groupValues?.get(1)?.let { parola ->
+            runCatching {
+                val ciphertext = Regex("\"ciphertext\":\"([^\"]+)\"").find(encObj)?.groupValues?.get(1) ?: return@runCatching null
+                val iv = Regex("\"iv\":\"([^\"]+)\"").find(encObj)?.groupValues?.get(1) ?: return@runCatching null
+                val salt = Regex("\"salt\":\"([^\"]+)\"").find(encObj)?.groupValues?.get(1) ?: return@runCatching null
+                val key = pbkdf2Sha512(parola.toByteArray(Charsets.UTF_8), hexToBytes(salt), 999, 32)
+                val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(hexToBytes(iv)))
+                String(cipher.doFinal(android.util.Base64.decode(ciphertext, android.util.Base64.NO_WRAP)), Charsets.UTF_8).trim()
+            }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun normalizePlayer(url: String): String {
+        val out = url.trim()
+        return when {
+            out.startsWith("http://") || out.startsWith("https://") -> out
+            out.startsWith("//") -> "https:$out"
+            out.isBlank() -> out
+            else -> "https://$out"
+        }
+    }
+
+    override suspend fun load(url: String): LoadResponse? {
+        val html = unescape(app.get(url).text)
+        val isMovie = url.contains("/movies/") || url.contains("/film/")
+
+        val title = firstGroup(html, "\"mjTitle\":\"([^\"]+)\"")
+            ?: app.get(url).document.selectFirst("h1")?.text()?.trim() ?: return null
+        val poster = firstGroup(html, "\"mjPoster\":\"([^\"]+)\"")?.let { fixUrlNull(it) }
+        val year = firstGroup(html, "\"mjYear\":\"((?:19|20)\\d{2})")?.toIntOrNull()
+        val plot = firstGroup(html, "\"mjOverview\":\"(.*?)\",\"")
+        val imdb = firstGroup(html, "\"mjImdb\":\"([0-9.]+)")
+        val trailerId = firstGroup(html, "\"trailerRaw\":\"([^\"]+)\"")
+        val tags = groupBlock(html, "\"mjGenres\":\\[(.*?)\\]")
+            .mapNotNull { Regex("\"label\":\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+        val cast = groupBlock(html, "\"mjCast\":\\[(.*?)\\]")
+            .mapNotNull { Regex("\"label\":\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+
+        if (isMovie) {
+            val response = newMovieLoadResponse(title, url, TvType.Movie, url) {
+                this.posterUrl = poster
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.score = Score.from10(imdb)
+            }
+            if (cast.isNotEmpty()) response.addActors(cast)
+            if (!trailerId.isNullOrBlank()) {
+                runCatching { response.addTrailer("https://www.youtube.com/watch?v=$trailerId") }
+            }
+            return response
         }
 
-        poster   = fixPosterUrl(poster)
-        bgPoster = fixPosterUrl(bgPoster)
-
-        if (isSeries && episodes.isEmpty()) {
-            Jsoup.parse(html).select("a[href*=/sezon]").forEach { link ->
-                val epUrl  = fixUrlNull(link.attr("href")) ?: return@forEach
-                val epTxt  = link.text().takeIf { it.isNotEmpty() }
-                    ?: link.selectFirst("h2,h3,span")?.text() ?: "Bölüm"
-                val sMatch = Regex("/sezon-([0-9]+)").find(epUrl)
-                val eMatch = Regex("/bolum-([0-9]+)").find(epUrl)
-                val sNum   = sMatch?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
-                val eNum   = eMatch?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
-                episodes.add(newEpisode(epUrl) {
-                    this.name    = epTxt
-                    this.season  = sNum
-                    this.episode = eNum
-                })
-            }
+        val episodes = ArrayList<Episode>()
+        Regex(
+            "\"no\":(\\d+),\"label\":\"[^\"]*\",\"href\":\"[^\"]*\",\"episodes\":\\[([^\\]]*)\\]"
+        ).findAll(html).forEach { season ->
+            val seasonNo = season.groupValues[1].toIntOrNull() ?: return@forEach
+            Regex("\"n\":(\\d+),\"title\":\"([^\"]*)\",\"date\":\"[^\"]*\",\"href\":\"([^\"]*)\"")
+                .findAll(season.groupValues[2]).forEach { ep ->
+                    val epNo = ep.groupValues[1].toIntOrNull() ?: return@forEach
+                    val epName = ep.groupValues[2].ifBlank { null }
+                    val epHref = ep.groupValues[3].ifBlank { return@forEach }
+                    episodes.add(newEpisode("$mainUrl$epHref") {
+                        this.name = epName
+                        this.season = seasonNo
+                        this.episode = epNo
+                        this.posterUrl = poster
+                    })
+                }
         }
 
-        return if (isSeries) {
-            newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes.distinctBy { it.data }) {
-                posterUrl           = poster
-                backgroundPosterUrl = bgPoster ?: poster
-                plot                = description
-                this.year           = year
-                this.tags           = tags
-                this.duration       = duration
-                this.score          = rating?.let { runCatching { Score.from10(it) }.getOrNull() }
-                addActors(actors)
-                if (!trailer.isNullOrBlank()) addTrailer(trailer)
-            }
-        } else {
-            newMovieLoadResponse(title, url, TvType.Movie, url) {
-                posterUrl           = poster
-                backgroundPosterUrl = bgPoster ?: poster
-                plot                = description
-                this.year           = year
-                this.tags           = tags
-                this.duration       = duration
-                this.score          = rating?.let { runCatching { Score.from10(it) }.getOrNull() }
-                addActors(actors)
-                if (!trailer.isNullOrBlank()) addTrailer(trailer)
-            }
+        // Yedek: sezon/bolum linklerini doğrudan sayfadan topla
+        if (episodes.isEmpty()) {
+            val govde = html.replace("\\\"", "\"")
+            Regex("""href=["'](/[^"']*(?:-sezon-|sezon-\d+/bolum-|/bolum/)[^"']*)["']""")
+                .findAll(govde).map { it.groupValues[1] }.distinct().forEach { h ->
+                    val s = Regex("""(?:-sezon-|sezon-)(\d+)""").find(h)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val e = Regex("""(?:-bolum-|bolum-)(\d+)""").find(h)?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
+                    episodes.add(newEpisode("$mainUrl$h") {
+                        this.name = "$e. Bölüm"
+                        this.season = s
+                        this.episode = e
+                        this.posterUrl = poster
+                    })
+                }
         }
+        if (episodes.isEmpty()) return null
+
+        val response = newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes.distinctBy { it.data }) {
+            this.posterUrl = poster
+            this.plot = plot
+            this.year = year
+            this.tags = tags
+            this.score = Score.from10(imdb)
+        }
+        if (cast.isNotEmpty()) response.addActors(cast)
+        if (!trailerId.isNullOrBlank()) {
+            runCatching { response.addTrailer("https://www.youtube.com/watch?v=$trailerId") }
+        }
+        return response
     }
 
     override suspend fun loadLinks(
-        data             : String,
-        isCasting        : Boolean,
-        subtitleCallback : (SubtitleFile) -> Unit,
-        callback         : (ExtractorLink) -> Unit
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val html = app.get(data, interceptor = interceptor).text
-
-        val secureDataRaw = extractSecureData(html) ?: return false
-        val jsonText      = decodeSecureData(secureDataRaw) ?: return false
-        val json: JsonNode = try { slcJacksonMapper.readTree(jsonText) } catch (_: Exception) { return false }
-        val related: JsonNode = json.get("RelatedResults") ?: return false
-
-        // One page can carry several alternative players (verified 4 on a series
-        // episode). Try them all instead of just result[0] so the user gets a
-        // working fallback when the first source is down or unplayable.
-        val sourceContents = mutableListOf<String>()
-        if (data.contains("/dizi/") || data.contains("/bolum-")) {
-            related.get("getEpisodeSources")
-                ?.get("result")
-                ?.forEach { src ->
-                    src.get("source_content")?.asText()
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { sourceContents.add(it) }
-                }
-        } else {
-            related.fieldNames().forEachRemaining { key ->
-                if (key.startsWith("getMoviePartSourcesBy")) {
-                    related.get(key)
-                        ?.get("result")
-                        ?.forEach { src ->
-                            src.get("source_content")?.asText()
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { sourceContents.add(it) }
-                        }
-                }
+        val firstRaw = unescape(app.get(data).text)
+        val sources = parseSources(firstRaw)
+        val pages = LinkedHashMap<String, String>()
+        pages[data] = firstRaw
+        sources.forEach { source ->
+            val full = if (source.href.startsWith("http")) source.href else "$mainUrl${source.href}"
+            if (!pages.containsKey(full)) {
+                pages[full] = runCatching { unescape(app.get(full).text) }.getOrNull() ?: return@forEach
             }
         }
 
-        if (sourceContents.isEmpty()) return false
-
         var found = false
-        sourceContents.distinct().forEach { sourceContent ->
+        val seen = HashSet<String>()
+        pages.forEach { (pageUrl, raw) ->
+            val label = sources.firstOrNull {
+                val full = if (it.href.startsWith("http")) it.href else "$mainUrl${it.href}"
+                full == pageUrl
+            }?.label ?: "SelcukFlix"
+            val playerUrl = decryptPlayer(raw) ?: return@forEach
+            val normalized = normalizePlayer(playerUrl)
+            if (!seen.add(normalized)) return@forEach
+
+            // sn.dplayerXX.site iframe'leri sn.hotlinger.com'a yazılır (aynı ContentX player)
+            val rewritten = normalized
+                .replace("sn.dplayer74.site", "sn.hotlinger.com")
+                .replace("sn.dplayer82.site", "sn.hotlinger.com")
+                .replace("sn.dplayer.site", "sn.hotlinger.com")
+
+            val iframe = runCatching { app.get(rewritten, referer = "$mainUrl/").text }.getOrNull()
+                ?: return@forEach
+            if (iframe.contains("NP_CONFIG")) {
+                runCatching {
+                    SlcContentX().getUrl(rewritten, "$mainUrl/", subtitleCallback) { link ->
+                        callback(renameLink(link, label))
+                    }
+                }.onSuccess { found = true }
+                return@forEach
+            }
+            val token = Regex("openPlayer\\('([^']+)'").find(iframe)?.groupValues?.get(1)
+            if (token == null) {
+                runCatching { loadExtractor(rewritten, "$mainUrl/", subtitleCallback, callback) }
+                    .onSuccess { if (it) found = true }
+                return@forEach
+            }
+            val host = rewritten.substringAfter("://").substringBefore("/")
+            val source2 = "https://$host/source2.php?v=$token"
             runCatching {
-                val iframeEl  = Jsoup.parse(sourceContent).selectFirst("iframe")
-                val iframeUrl = iframeEl?.attr("src") ?: return@forEach
-                var finalUrl  = fixUrlNull(iframeUrl) ?: return@forEach
-
-                finalUrl = finalUrl
-                    .replace("sn.dplayer74.site", "sn.hotlinger.com")
-                    .replace("sn.dplayer82.site", "sn.hotlinger.com")
-                    .replace("sn.dplayer.site",   "sn.hotlinger.com")
-
-                if (loadExtractor(finalUrl, data, subtitleCallback, callback)) found = true
+                var emitted = false
+                SlcContentX().getUrl(source2, "$mainUrl/", subtitleCallback) { link ->
+                    emitted = true
+                    callback(renameLink(link, label))
+                }
+                if (emitted) found = true
             }
         }
         return found
+    }
+
+    private fun renameLink(link: ExtractorLink, newName: String): ExtractorLink = ExtractorLink(
+        source = newName,
+        name = newName,
+        url = link.url,
+        referer = link.referer,
+        quality = link.quality,
+        headers = link.headers,
+        extractorData = link.extractorData,
+        type = link.type
+    )
+
+    private data class Source(val label: String, val href: String)
+
+    private fun parseSources(raw: String): List<Source> {
+        val playerPos = raw.indexOf("\"player\":{").takeIf { it >= 0 } ?: return emptyList()
+        val arrPos = raw.indexOf("\"sources\":", playerPos)
+        if (arrPos < 0) return emptyList()
+        val arr = jsonBlock(raw, arrPos + "\"sources\":".length) ?: return emptyList()
+        return Regex("\\{[^{}]*\\}").findAll(arr).mapNotNull { m ->
+            val href = Regex("\"href\":\"([^\"]+)\"").find(m.value)?.groupValues?.get(1) ?: return@mapNotNull null
+            val label = Regex("\"label\":\"([^\"]+)\"").find(m.value)?.groupValues?.get(1) ?: return@mapNotNull null
+            Source(label, href)
+        }.toList()
     }
 }

@@ -12,11 +12,16 @@ import java.net.URLEncoder
 /**
  * StreamCore (streamcorecdn.com) oynatıcısı.
  *
- * Oynatıcı sayfası stream bilgisini JS sabitleri olarak gömüyor:
- *   const src = '/play.m3u8?id=3608&m=master&token=...&expires=...';
- *   const videoId = 3608;
- *   const tokenParams = "&token=...&expires=...";
- *   const tracksData = {"audio":[...],"subtitles":[{"name":"Türkçe","lang":"tr","url":"tracks/sub_15/subtitles.vtt"}]};
+ * Oynatıcı sayfası stream bilgisini tek bir `window.PLAYER_BOOT` nesnesi olarak gömüyor
+ * (eski "const src = ..." biçimi site tarafında kaldırıldı):
+ *   window.PLAYER_BOOT = {
+ *     videoId: 4422,
+ *     tracksData: {"audio":[...],"subtitles":[{"name":"Türkçe","lang":"tr","url":"tracks/sub_1/subtitles_tr_ai.vtt"}]},
+ *     hlsBasePath: "uploads/hls/4422/",
+ *     hlsStorageDomain: "https://storage1.stream-storage.com/",
+ *     src: "\/play.m3u8?id=4422&m=master&token=...&expires=...",
+ *     tokenParams: "&token=...&expires=..."
+ *   };
  *
  * Hem master hem de altyazı istekleri Referer istiyor (Referer yoksa 403).
  */
@@ -26,10 +31,13 @@ open class TkaStreamCore : ExtractorApi() {
     override val requiresReferer = true
 
     companion object {
-        private val masterRegex = Regex("""const\s+src\s*=\s*['"]([^'"]+)['"]""")
-        private val videoIdRegex = Regex("""const\s+videoId\s*=\s*(\d+)""")
-        private val tokenRegex = Regex("""const\s+tokenParams\s*=\s*["']([^"']*)["']""")
-        private val tracksRegex = Regex("""const\s+tracksData\s*=\s*(\{.*?\});""", RegexOption.DOT_MATCHES_ALL)
+        private val bootRegex = Regex("""window\.PLAYER_BOOT\s*=\s*(\{[\s\S]*?\});""")
+        private val srcRegex = Regex("""(?:const\s+src|"src")\s*=\s*['"]?\s*([^'";\n]+)""")
+        private val videoIdRegex = Regex("""(?:const\s+videoId|"videoId")\s*=\s*['"]?\s*(\d+)""")
+        private val tokenRegex = Regex("""(?:const\s+tokenParams|"tokenParams")\s*=\s*["']?\s*([^"'\n;]+)""")
+        private val tracksRegex = Regex("""(?:const\s+tracksData|"tracksData")\s*=\s*(\{[\s\S]*?\});""")
+        private val hlsStorageRegex = Regex(""""hlsStorageDomain"\s*:\s*"([^"]+)"""")
+        private val hlsBaseRegex = Regex(""""hlsBasePath"\s*:\s*"([^"]+)"""")
         private val kullaniciAjan =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -69,10 +77,12 @@ open class TkaStreamCore : ExtractorApi() {
             headers = mapOf("User-Agent" to kullaniciAjan)
         ).text
 
-        val master = masterRegex.find(html)?.groupValues?.get(1)
+        // Boot nesnesini ham metinden topla (JSON.parse zorunlu değil, regexler yeterli).
+        val masterRaw = srcRegex.find(html)?.groupValues?.get(1)?.trim()?.trim('"', '\'')
+            ?: bootRegex.find(html)?.let { srcRegex.find(it.groupValues[1])?.groupValues?.get(1)?.trim()?.trim('"', '\'') }
             ?: Regex("""['"](/play\.m3u8\?[^'"]+)['"]""").find(html)?.groupValues?.get(1)
 
-        if (master.isNullOrBlank()) {
+        if (masterRaw.isNullOrBlank()) {
             // Son çare: sayfadaki doğrudan m3u8 bağlantıları
             Regex("""https?://[^'"\s]+\.m3u8[^'"\s]*""").findAll(html).map { it.value }.distinct()
                 .forEach { link ->
@@ -92,7 +102,7 @@ open class TkaStreamCore : ExtractorApi() {
             return
         }
 
-        val masterUrl = tamAdres(master, base)
+        val masterUrl = tamAdres(masterRaw.replace("\\/", "/"), base)
         callback(
             newExtractorLink(
                 source = name,
@@ -108,8 +118,17 @@ open class TkaStreamCore : ExtractorApi() {
 
         // Altyazılar: url göreli ise /play.m3u8?id=<videoId>&p=<url>&token=... şeklinde istenir
         val videoId = videoIdRegex.find(html)?.groupValues?.get(1)
-        val tokenParams = tokenRegex.find(html)?.groupValues?.get(1) ?: ""
-        val tracksJson = tracksRegex.find(html)?.groupValues?.get(1) ?: return
+            ?: bootRegex.find(html)?.let { videoIdRegex.find(it.groupValues[1])?.groupValues?.get(1) }
+        val tokenParams = (tokenRegex.find(html)?.groupValues?.get(1)
+            ?: bootRegex.find(html)?.let { tokenRegex.find(it.groupValues[1])?.groupValues?.get(1) })
+            ?.trim()?.trim('"', '\'') ?: ""
+        var tracksJson = tracksRegex.find(html)?.groupValues?.get(1)
+        if (tracksJson == null) {
+            val boot = bootRegex.find(html)?.groupValues?.get(1)
+            tracksJson = boot?.let { tracksRegex.find(it)?.groupValues?.get(1) }
+        }
+
+        if (tracksJson == null) return
 
         runCatching {
             val subtitles = org.json.JSONObject(tracksJson).optJSONArray("subtitles") ?: return@runCatching

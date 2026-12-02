@@ -34,8 +34,9 @@ class DiziPal : MainAPI() {
      * so a rotation no longer needs an emergency plugin release.
      */
     private val domainCandidates = listOf(
-        "https://dizipal1595.com", "https://dizipal1596.com", "https://dizipal1597.com",
-        "https://dizipal1594.com", "https://dizipal1593.com", "https://dizipal1592.com",
+        "https://dizipal1599.com", "https://dizipal1598.com", "https://dizipal1597.com",
+        "https://dizipal1596.com", "https://dizipal1595.com", "https://dizipal1594.com",
+        "https://dizipal1593.com", "https://dizipal1592.com",
     )
 
     override var mainUrl = domainCandidates.first()
@@ -160,7 +161,7 @@ class DiziPal : MainAPI() {
     override suspend fun load(url: String): LoadResponse? {
         ensureDomain()
         val html = unescape(app.get(url).text)
-        val isMovie = url.contains("/movies/")
+        val isMovie = url.contains("/movies/") || url.contains("/film/")
 
         val title = firstGroup(html, "\"mjTitle\":\"([^\"]+)\"")
             ?: app.get(url).document.selectFirst("h1")?.text()?.trim()
@@ -191,6 +192,7 @@ class DiziPal : MainAPI() {
         }
 
         val episodes = ArrayList<Episode>()
+        // 1) Klasik RSC sezon blokları
         Regex(
             "\"no\":(\\d+),\"label\":\"[^\"]*\",\"href\":\"[^\"]*\",\"episodes\":\\[([^\\]]*)\\]"
         ).findAll(html).forEach { season ->
@@ -207,6 +209,24 @@ class DiziPal : MainAPI() {
                         this.posterUrl = poster
                     })
                 }
+        }
+
+        // 2) Yedek: Next.js App Router / yeni tema — bölüm linkleri /sezon-<N>/bolum-<M> veya
+        //    /bolum/<ad>-<N>-bolum biçiminde; sezon/sayfa alt URL'leri bölümlerle birlikte.
+        if (episodes.isEmpty()) {
+            val govde = html.replace("\\\"", "\"")
+            val hrefs = Regex("""href=["'](/[^"']*(?:-sezon-|sezon-\d+/bolum-|/bolum/)[^"']*)["']""")
+                .findAll(govde).map { it.groupValues[1] }.toList()
+            for (h in hrefs.distinct()) {
+                val s = Regex("""(?:-sezon-|sezon-)(\d+)""").find(h)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                val e = Regex("""(?:-bolum-|bolum-)(\d+)""").find(h)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+                episodes.add(newEpisode("$mainUrl$h") {
+                    this.name = "$e. Bölüm"
+                    this.season = s
+                    this.episode = e
+                    this.posterUrl = poster
+                })
+            }
         }
 
         val response = newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {

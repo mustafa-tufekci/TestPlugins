@@ -131,10 +131,12 @@ open class DpNpPlayer : ExtractorApi() {
         val counterName = counter.groupValues[1]
         val radix = counter.groupValues[2].toIntOrNull() ?: return null
 
-        val check = Regex("""\(\s*\w+\(([^)]*)\)\s*\[\s*6\s*\]\s*&\s*(\d+)\s*\)\s*===?\s*0""").find(body)
+        val check = Regex("""\(\s*\w+\(([^)]*)\)\s*\[\s*(\d+)\s*\]\s*(?:&\s*(\d+)|>>>\s*(\d+))\s*\)\s*===?\s*0""").find(body)
             ?: return null
         val template = check.groupValues[1]
-        val mask = check.groupValues[2].toLongOrNull() ?: 4095L
+        val wordIdx = check.groupValues[2].toIntOrNull()?.takeIf { it in 0..7 } ?: 6
+        val mask = check.groupValues[3].toLongOrNull()
+        val shift = check.groupValues[4].toIntOrNull()
 
         val parts = template.split('+').map { it.trim() }
         var counterValue = ""
@@ -149,17 +151,19 @@ open class DpNpPlayer : ExtractorApi() {
                     else -> ""
                 }
             }
-            if (gateHolds(candidate, mask)) return counterValue
+            if (gateHolds(candidate, mask, shift, wordIdx)) return counterValue
         }
         return null
     }
 
-    /** sha256 as 8 big-endian words; the player checks word 6. */
-    private fun gateHolds(input: String, mask: Long): Boolean {
+    /** sha256 as 8 big-endian words; the player checks word [wordIdx] via & mask or >>> shift. */
+    private fun gateHolds(input: String, mask: Long?, shift: Int?, wordIdx: Int): Boolean {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        val o = wordIdx * 4
         var word = 0L
-        for (i in 24 until 28) word = (word shl 8) or (digest[i].toLong() and 0xFF)
-        return (word and mask) == 0L
+        for (i in o until o + 4) word = (word shl 8) or (digest[i].toLong() and 0xFF)
+        return if (shift != null) (word ushr shift) == 0L
+               else (word and (mask ?: 4095L)) == 0L
     }
 
     private fun encodeBase(value: Int, radix: Int): String {
