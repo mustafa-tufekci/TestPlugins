@@ -1,11 +1,16 @@
 package com.panates
 
+import android.content.Context
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 
 /**
  * Anizium — anime catalog API client.
@@ -32,11 +37,68 @@ class Anizium : MainAPI() {
     private val apiUrl = "https://api.anizium.co"
 
     companion object {
+        @Volatile var currentContext: android.content.Context? = null
         private const val CF_CONTROL =
             "134e1e595b580d51550809065948050306434c065c54530f"
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+        private const val CLIENT_KEY = "16ghkdz5qnwinkyebwopbd94b49xhs"
+
+        private const val SESSION_PREFS = "anizium_session_prefs"
+        private const val SESSION_KEY = "token"
+
+        /** Oturum token'ı yalnızca bu cihazın SharedPreferences'inde saklanır; kodda/repoda yok. */
+        fun getSession(context: Context): String? =
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                    .getString(SESSION_KEY, null)?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+
+        /** Eklenti ayarlarından giriş yapıp oturumu cihaza kaydeder. */
+        fun login(context: Context, user: String, password: String): Pair<Boolean, String> {
+            return runCatching {
+                val body = """{"d":"${clientEncrypt(
+                    """{"value":${org.json.JSONObject.quote(user)},"password":${org.json.JSONObject.quote(password)}}"""
+                )}"}"""
+                val response = runBlocking {
+                    app.post(
+                        "https://api.anizium.co/user/login",
+                        requestBody = body.toRequestBody("application/json; charset=utf-8".toMediaType()),
+                        headers = mapOf(
+                            "User-Agent" to USER_AGENT,
+                            "Cf-Control" to CF_CONTROL,
+                            "Referer" to "https://anizium.co/",
+                            "Origin" to "https://anizium.co",
+                            "Accept" to "application/json, text/plain, */*",
+                            "Content-Type" to "application/json; charset=utf-8"
+                        )
+                    ).text
+                }
+                val root = JSONObject(response)
+                val session = root.optString("session").takeIf { it.isNotBlank() }
+                if (root.optBoolean("success") && session != null) {
+                    context.applicationContext
+                        .getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(SESSION_KEY, session)
+                        .apply()
+                    true to (root.optString("msg").ifBlank { "Oturum açıldı" })
+                } else {
+                    false to root.optString("msg").ifBlank { "Giriş başarısız" }
+                }
+            }.getOrDefault(false to "Bağlantı hatası")
+        }
+
+        private fun clientEncrypt(json: String): String {
+            val payload = json.replace("\"}", ",\"date\":${System.currentTimeMillis()}}")
+            val key = CLIENT_KEY
+            return payload.mapIndexed { i, c ->
+                val k = key[i % key.length]
+                (c.code xor k.code).toString(16).padStart(2, '0')
+            }.joinToString("")
+        }
 
         private val apiHeaders = mapOf(
             "User-Agent"  to USER_AGENT,
@@ -225,27 +287,22 @@ class Anizium : MainAPI() {
         val episode = ep.optString("episode", "1")
 
         var found = false
+        val session = currentContext?.let { getSession(it) }
         for (server in listOf(1, 2)) {
             val root = try {
-                mapper.readTree(
-                    app.get(
-                        "$apiUrl/anime/source",
-                        params = mapOf(
-                            "id" to id,
-                            "plan" to "standart",
-                            "season" to season,
-                            "episode" to episode,
-                            "server" to "$server",
-                            // The site now gates /anime/source behind a logged-in
-                            // session ("Oturum mevcut değil" / HTTP 401). Its own
-                            // embed player passes this flag to resolve sources
-                            // without a user session; without it every episode
-                            // returns an empty response => "no links found".
-                            "admin" to "true"
-                        ),
-                        headers = apiHeaders
-                    ).text
+                val params = mutableMapOf(
+                    "id" to id,
+                    "plan" to "standart",
+                    "season" to season,
+                    "episode" to episode,
+                    "server" to "$server"
                 )
+                if (session.isNullOrBlank()) params["admin"] = "true"
+                val headers = if (session.isNullOrBlank()) apiHeaders else apiHeaders + mapOf(
+                    "user-session" to session!!,
+                    "user" to "0"
+                )
+                mapper.readTree(app.get("$apiUrl/anime/source", params = params, headers = headers).text)
             } catch (_: Exception) {
                 continue
             }

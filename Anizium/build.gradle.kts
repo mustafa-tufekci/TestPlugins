@@ -1,4 +1,4 @@
-version = 5
+version = 6
 
 cloudstream {
     authors     = listOf("Panates")
@@ -12,7 +12,11 @@ cloudstream {
      * 2: Slow
      * 3: Beta only
     **/
-    status  = 0
+    status  = 1
     tvTypes = listOf("Anime", "Movie")
     iconUrl = "https://www.google.com/s2/favicons?domain=anizium.co&sz=%size%"
+}
+
+dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0")
 }
