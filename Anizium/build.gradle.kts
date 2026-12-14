@@ -1,4 +1,4 @@
-version = 4
+version = 5
 
 cloudstream {
     authors     = listOf("Panates")
@@ -12,7 +12,7 @@ cloudstream {
      * 2: Slow
      * 3: Beta only
     **/
-    status  = 3
+    status  = 0
     tvTypes = listOf("Anime", "Movie")
     iconUrl = "https://www.google.com/s2/favicons?domain=anizium.co&sz=%size%"
 }

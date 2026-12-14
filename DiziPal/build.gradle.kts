@@ -1,4 +1,4 @@
-version = 47
+version = 48
 cloudstream {
     authors     = listOf("Panates", "keyiflerolsun", "muratcesmecioglu")
     language    = "tr"
@@ -13,5 +13,5 @@ cloudstream {
     **/
     status  = 1
     tvTypes = listOf("Movie", "TvSeries")
-    iconUrl = "https://www.google.com/s2/favicons?domain=dizipal1595.com&sz=%size%"
+    iconUrl = "https://www.google.com/s2/favicons?domain=dizipal1603.com&sz=%size%"
 }

@@ -32,10 +32,11 @@ open class TkaStreamCore : ExtractorApi() {
 
     companion object {
         private val bootRegex = Regex("""window\.PLAYER_BOOT\s*=\s*(\{[\s\S]*?\});""")
-        private val srcRegex = Regex("""(?:const\s+src|"src")\s*=\s*['"]?\s*([^'";\n]+)""")
-        private val videoIdRegex = Regex("""(?:const\s+videoId|"videoId")\s*=\s*['"]?\s*(\d+)""")
-        private val tokenRegex = Regex("""(?:const\s+tokenParams|"tokenParams")\s*=\s*["']?\s*([^"'\n;]+)""")
-        private val tracksRegex = Regex("""(?:const\s+tracksData|"tracksData")\s*=\s*(\{[\s\S]*?\});""")
+        // PLAYER_BOOT anahtarları tırnaksız ve ":" ile yazılır (src: "\/play.m3u8?...").
+        private val srcRegex = Regex("""(?:const\s+src\s*=|\bsrc\s*:)\s*['"]?\s*([^'";,\n}]+)""")
+        private val videoIdRegex = Regex("""(?:const\s+videoId\s*=|\bvideoId\s*:)\s*['"]?\s*(\d+)""")
+        private val tokenRegex = Regex("""(?:const\s+tokenParams\s*=|\btokenParams\s*:)\s*["']?\s*([^"'\n,}]+)""")
+        private val tracksRegex = Regex("""(?:const\s+tracksData\s*=|\btracksData\s*:)\s*(\{[\s\S]*?\})\s*,\s*""")
         private val hlsStorageRegex = Regex(""""hlsStorageDomain"\s*:\s*"([^"]+)"""")
         private val hlsBaseRegex = Regex(""""hlsBasePath"\s*:\s*"([^"]+)"""")
         private val kullaniciAjan =

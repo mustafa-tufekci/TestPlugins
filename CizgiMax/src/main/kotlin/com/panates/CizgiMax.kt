@@ -24,6 +24,8 @@ data class CmxServer(
     val src: String? = null,
     /** dzen servers carry an opaque resolve route here (/api/np-resolve/?t=...) -> {"id": "<tau embed id>"} */
     val resolveUrl: String? = null,
+    /** media servers (RubyVidHub) can return 502; this alternate route is playable */
+    val fallbackSrc: String? = null,
     val label: String? = null,
     val embedId: Int? = null,
     val videoId: String? = null,
@@ -288,11 +290,29 @@ class CizgiMax : MainAPI() {
             }
 
             // byse servers: /api/stream sequence -> json {url, urls[], captions}
-            if (server.type.equals("byse", true)) {
-                val resolve = runCatching {
-                    val resp = app.get(fixUrl(route), referer = data, interceptor = cloudflareKiller).text
-                    ObjectMapper().readValue(resp, CmxStream::class.java)
-                }.getOrNull() ?: continue
+            if (server.type.equals("byse", true) ||
+                (server.type.equals("media", true) && server.streamUrl?.contains("/api/stream/") == true)
+            ) {
+                var resolve: CmxStream? = null
+                if (!server.streamUrl.isNullOrBlank()) {
+                    resolve = runCatching {
+                        val resp = app.get(fixUrl(server.streamUrl!!), referer = data, interceptor = cloudflareKiller).text
+                        ObjectMapper().readValue(resp, CmxStream::class.java)
+                    }.getOrNull()
+                }
+
+                // RubyVidHub /api/stream/media/ bazen 502 verir; site fallbackSrc (/oynat/) gönderir.
+                if (resolve == null && !server.fallbackSrc.isNullOrBlank()) {
+                    val fallback = fixUrl(server.fallbackSrc!!)
+                    runCatching {
+                        val resp = app.get(fallback, referer = data, interceptor = cloudflareKiller)
+                        val finalUrl = resp.url
+                        if (!finalUrl.isNullOrBlank() && finalUrl != fallback) {
+                            loadExtractor(finalUrl, "$mainUrl/", subtitleCallback, callback)
+                        }
+                    }
+                    continue
+                }
 
                 val qualities = resolve?.urls.orEmpty().filter { !it.url.isNullOrBlank() }
                 for (quality in qualities) {

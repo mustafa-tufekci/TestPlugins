@@ -34,9 +34,9 @@ class DiziPal : MainAPI() {
      * so a rotation no longer needs an emergency plugin release.
      */
     private val domainCandidates = listOf(
-        "https://dizipal1599.com", "https://dizipal1598.com", "https://dizipal1597.com",
-        "https://dizipal1596.com", "https://dizipal1595.com", "https://dizipal1594.com",
-        "https://dizipal1593.com", "https://dizipal1592.com",
+        "https://dizipal1603.com", "https://dizipal1602.com", "https://dizipal1601.com",
+        "https://dizipal1600.com", "https://dizipal1599.com", "https://dizipal1598.com",
+        "https://dizipal1597.com", "https://dizipal1596.com", "https://dizipal1595.com",
     )
 
     override var mainUrl = domainCandidates.first()
