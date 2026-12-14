@@ -1,5 +1,15 @@
 # Active Context — TestPlugins
 
+## 2026-12-15 — Anizium v8: giriş payload'u bozukluğu düzeltildi (son düzeltme)
+
+Kullanıcı raporu: giriş diyaloğunda "veri tablosu geçerli değil veya hatalı" hatası.
+Kök neden (birebir üretildi): `clientEncrypt` içindeki `json.replace("\"}", ...)` şifrenin
+kapanış tırnağını yiyordu → `{"value":"u","password":"p,"date":...}` bozuk JSON.
+Düzeltme: `json.removeSuffix("}") + ",\"date\":${...}}"`.
+Düzeltilmiş algoritma secret.run ile gerçek hesapta test edildi: **giriş başarılı + kaynak 1 grup**.
+Kullanıcı talimatı: test edilmeden yazılmasın; hata tekrarlarsa kaynak devre dışı bırakılacak.
+Build + plugins.json temiz, Anizium v8 st=1. **Push onayı bekliyor.**
+
 ## 2026-12-15 — Anizium v7: giriş diyaloğu çökmesi düzeltildi
 
 Kullanıcı raporu: hesap bilgileri girilip "Giriş yap"a basılınca uygulama donuyor/çöküyor.

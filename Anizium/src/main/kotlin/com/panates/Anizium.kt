@@ -89,7 +89,9 @@ class Anizium : MainAPI() {
         }
 
         private fun clientEncrypt(json: String): String {
-            val payload = json.replace("\"}", ",\"date\":${System.currentTimeMillis()}}")
+            // Son '}' karakterini koruyup geçerli JSON üret: {"value":..,"password":..,"date":..}
+            // (eski replace("\"}") şifrenin kapanış tırnağını yiyordu -> bozuk payload)
+            val payload = json.removeSuffix("}") + ",\"date\":${System.currentTimeMillis()}}"
             val key = CLIENT_KEY
             return payload.mapIndexed { i, c ->
                 val k = key[i % key.length]
