@@ -1,5 +1,19 @@
 # Active Context — TestPlugins
 
+## 2026-12-15 — Anizium v7: giriş diyaloğu çökmesi düzeltildi
+
+Kullanıcı raporu: hesap bilgileri girilip "Giriş yap"a basılınca uygulama donuyor/çöküyor.
+Kök neden: buton tıklayıcısında `runBlocking` ana thread'i bloke ediyor, içindeki
+`Dispatchers.Main` geçişi deadlock yaratıyordu (ANR → "uygulama çöktü").
+
+Düzeltme:
+- `Anizium.login` → `suspend fun` (içindeki `runBlocking` kaldırıldı).
+- Buton tıklayıcısı `CoroutineScope(Dispatchers.IO + SupervisorJob()).launch` ile ağ isteğini
+  arka planda yapıyor; sonuç `Handler(Looper.getMainLooper()).post` ile ana thread'de Toast/dialog
+  olarak gösteriliyor. Ana thread hiç bloke edilmiyor.
+- `getButton(...)` safely called (`?.`), buton durumu güvenli.
+- Sürüm v6 → v7, status 1. Derleme + plugins.json temiz. **Push onayı bekliyor.**
+
 ## 2026-12-14 — Anizium v6: kullanıcı oturumu ile oynatma geri geldi
 
 Kullanıcı "Kullanıcı hesabı ile" yaklaşımını seçti. Araştırma: `admin=true` bypass kapalı ("Evine geri dön."),

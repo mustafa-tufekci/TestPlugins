@@ -7,7 +7,6 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
-import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -57,25 +56,23 @@ class Anizium : MainAPI() {
             }.getOrNull()
 
         /** Eklenti ayarlarından giriş yapıp oturumu cihaza kaydeder. */
-        fun login(context: Context, user: String, password: String): Pair<Boolean, String> {
+        suspend fun login(context: Context, user: String, password: String): Pair<Boolean, String> {
             return runCatching {
                 val body = """{"d":"${clientEncrypt(
                     """{"value":${org.json.JSONObject.quote(user)},"password":${org.json.JSONObject.quote(password)}}"""
                 )}"}"""
-                val response = runBlocking {
-                    app.post(
-                        "https://api.anizium.co/user/login",
-                        requestBody = body.toRequestBody("application/json; charset=utf-8".toMediaType()),
-                        headers = mapOf(
-                            "User-Agent" to USER_AGENT,
-                            "Cf-Control" to CF_CONTROL,
-                            "Referer" to "https://anizium.co/",
-                            "Origin" to "https://anizium.co",
-                            "Accept" to "application/json, text/plain, */*",
-                            "Content-Type" to "application/json; charset=utf-8"
-                        )
-                    ).text
-                }
+                val response = app.post(
+                    "https://api.anizium.co/user/login",
+                    requestBody = body.toRequestBody("application/json; charset=utf-8".toMediaType()),
+                    headers = mapOf(
+                        "User-Agent" to USER_AGENT,
+                        "Cf-Control" to CF_CONTROL,
+                        "Referer" to "https://anizium.co/",
+                        "Origin" to "https://anizium.co",
+                        "Accept" to "application/json, text/plain, */*",
+                        "Content-Type" to "application/json; charset=utf-8"
+                    )
+                ).text
                 val root = JSONObject(response)
                 val session = root.optString("session").takeIf { it.isNotBlank() }
                 if (root.optBoolean("success") && session != null) {

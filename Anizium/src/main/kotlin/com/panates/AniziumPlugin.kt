@@ -2,14 +2,17 @@ package com.panates
 
 import android.app.AlertDialog
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 @CloudstreamPlugin
 class AniziumPlugin: Plugin() {
@@ -23,34 +26,36 @@ class AniziumPlugin: Plugin() {
             val passField = EditText(ctx).apply { hint = "Şifre" }
             box.addView(userField)
             box.addView(passField)
-            AlertDialog.Builder(ctx)
+
+            val dialog = AlertDialog.Builder(ctx)
                 .setTitle("Anizium oturumu")
                 .setMessage("Kendi hesabınla giriş yap. Oturum yalnızca bu cihazda saklanır.")
                 .setView(box)
                 .setPositiveButton("Giriş yap", null)
                 .setNegativeButton("İptal", null)
                 .show()
-                .apply {
-                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val user = userField.text.toString().trim()
-                        val pass = passField.text.toString()
-                        if (user.isBlank() || pass.isBlank()) {
-                            Toast.makeText(ctx, "Kullanıcı adı ve şifre gerekli", Toast.LENGTH_SHORT).show()
-                            return@setOnClickListener
-                        }
-                        getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-                        runBlocking {
-                            withContext(Dispatchers.IO) {
-                                val (ok, msg) = Anizium.login(ctx, user, pass)
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                                    if (ok) dismiss()
-                                    getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
-                                }
-                            }
-                        }
+
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { button ->
+                val user = userField.text.toString().trim()
+                val pass = passField.text.toString()
+                if (user.isBlank() || pass.isBlank()) {
+                    Toast.makeText(ctx, "Kullanıcı adı ve şifre gerekli", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+
+                button.isEnabled = false
+                Toast.makeText(ctx, "Giriş yapılıyor…", Toast.LENGTH_SHORT).show()
+
+                // Ana thread'i ASLA bloke etme: ağ isteği arka planda, UI ana looper'da güncellenir.
+                CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                    val (ok, msg) = Anizium.login(ctx, user, pass)
+                    Handler(Looper.getMainLooper()).post {
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                        if (ok) dialog.dismiss()
+                        else button.isEnabled = true
                     }
                 }
+            }
         }
     }
 }
