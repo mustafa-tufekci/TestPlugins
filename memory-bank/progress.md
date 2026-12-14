@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-14 — Anizium v6: eklenti ayarlarından kullanıcı girişi
+
+- Kullanıcı oturumu ile `/anime/source` çalışıyor (secret.run doğrulaması: success + 1 grup).
+- Eklenti ayarlarına giriş diyaloğu eklendi; token cihazda SharedPreferences'da saklanıyor, repoda yok.
+- Coroutines bağımlılığı eklendi, status 1, v6. Build + plugins.json temiz.
+- **Push onayı bekliyor.**
+
 ## 2026-12-14 — İkinci tam denetim + 4 modül onarımı
 
 - 31 modül kod/domain/oynatma zinciri yeniden denetlendi.

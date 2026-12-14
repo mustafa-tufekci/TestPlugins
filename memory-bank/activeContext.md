@@ -1,5 +1,23 @@
 # Active Context — TestPlugins
 
+## 2026-12-14 — Anizium v6: kullanıcı oturumu ile oynatma geri geldi
+
+Kullanıcı "Kullanıcı hesabı ile" yaklaşımını seçti. Araştırma: `admin=true` bypass kapalı ("Evine geri dön."),
+yeni `player_t` zorunlu ama üretim yeri erişilemiyor; guest/demo endpoint yok; beta oynatıcı da aynı
+oturumlu endpoint'i kullanıyor. Kullanıcı hesabıyla giriş yapılıp `user-session` başlığı gönderildiğinde
+`/anime/source` **success=true + 1 grup** dönüyor (secret.run ile uçtan uca doğrulandı, token gösterilmedi).
+
+Çözüm:
+- `AniziumPlugin.load()` → `openSettings` diyaloğu: kullanıcı adı + şifre sorar, `Anizium.login()` ile
+  API'ye giriş yapar, dönen oturum token'ını **yalnızca cihazın SharedPreferences'ine** kaydeder
+  (`anizium_session_prefs/token`). Token koda/repoya yazılmaz.
+- `Anizium.loadLinks()` → kayıtlı oturum varsa `user-session` + `user` başlıklarıyla istek atar,
+  `admin` parametresini göndermez; oturum yoksa eski `admin=true` yolunu dener.
+- `status 0 → 1`, `v5 → v6`, modüle `kotlinx-coroutines-core:1.8.0` eklendi (login/runBlocking için).
+- Kullanım: Cloudstream'de Anizium eklentisinin **Ayarlar** menüsünden hesabı girmek yeterli.
+
+Derleme + makePluginsJson temiz, Anizium v6 st=1. **Push onayı bekliyor.**
+
 ## 2026-12-14 — İkinci tam denetim + 4 modül onarımı
 
 12 gün önceki toplu onarımdan sonra 31 modül yeniden denetlendi. Sonuç: 24 sorunsuz, 5 yeni kırık/uyarı, 2 CF/geo engelli. Onarımlar:
