@@ -1,5 +1,17 @@
 # Active Context — TestPlugins
 
+## 2026-12-14 — İkinci tam denetim + 4 modül onarımı
+
+12 gün önceki toplu onarımdan sonra 31 modül yeniden denetlendi. Sonuç: 24 sorunsuz, 5 yeni kırık/uyarı, 2 CF/geo engelli. Onarımlar:
+
+- **DiziPal v48**: domain zinciri **dizipal1603.com**'a kaydı. `domainCandidates` 1603→1595 olarak genişletildi, iconUrl 1603. (1602→1603 yönleniyor, 1592-1601 ölü.)
+- **TurkAnime v5**: `window.PLAYER_BOOT` artık tırnaksız `src:`/`videoId:`/`tokenParams:`/`tracksData:` anahtarları kullanıyor. `TkaStreamCore` regex'leri buna göre düzeltildi; doğru regex ile master **200 #EXTM3U** (kod hatasıydı, site değil).
+- **CizgiMax v5**: `type=media` (RubyVidHub) `/api/stream/media/` 502 veriyor; site artık `fallbackSrc` alanı gönderiyor (`/oynat/?t=...` → bysejikuar.com/e/... 200). `CmxServer.fallbackSrc` eklendi, stream çözümü boş dönerse fallback izleniyor.
+- **Anizium v5**: `admin=true` kapatılmış (`Evine geri dön.`); yeni `player_t` zorunlu ama formatı site JS'inde üretilmiyor/erişilemiyor. Arama/detay çalışıyor, oynatma yok → `status = 0` (Down) yapıldı, kod korundu.
+- **SetFilmIzle**: gerçek kırık değil — yeni bridge hostu `setplay.skin` (setplay.sbs/.shop ölü), kod dinamik takip ettiği için değişiklik gerekmedi (canlı 200 #EXTM3U doğrulandı).
+
+Diğer doğrulamalar: Dizilla NP_GATE (`>>> shift`) 200, FilmModu 200, HDFilmCehennemi2 vidload referer 200, JetFilmizle videopark 200, KoreanTurk hintdizi 200, RecTV HMAC 200, SuperFilmGeldi 200, WebDramaTurkey 200, BelgeselX 206, RareFilmm 206, Animecix 206. FilmMakinesi/HDFilmCehennemi ana domain bu IP'den CF engelli. **Build + makePluginsJson temiz, 31 kayıt. Push onayı bekliyor.**
+
 ## 2026-12-02 — Toplu kaynak onarımı (10 modül: 8 kırık + RecTV/FilmModu)
 
 Kullanıcı raporu üzerine 31 modülün tamamı canlı denetlendi (kod + domain + oynatma zinciri).

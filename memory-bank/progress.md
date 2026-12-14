@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-14 — İkinci tam denetim + 4 modül onarımı
+
+- 31 modül kod/domain/oynatma zinciri yeniden denetlendi.
+- Onarılan: DiziPal v48 (domain 1603), TurkAnime v5 (PLAYER_BOOT `src:` regex), CizgiMax v5 (media 502 → fallbackSrc), Anizium v5 (admin=true kapandı, status 0).
+- SetFilmIzle gerçek kırık değil (setplay.skin bridge dinamik çalışıyor).
+- Build + makePluginsJson temiz (31 kayıt). **Push onayı bekliyor.**
+
 ## 2026-12-02 — Toplu denetim + 10 modül onarımı
 
 - 31 modülün tamamı kod + domain + oynatma zinciri canlı denetlendi (film/dizi gerçek ID ile).
